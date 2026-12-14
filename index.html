@@ -2,139 +2,73 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
-<title>Hudson River Park Esplanade</title>
-<link rel="stylesheet" type="text/css" href="build/potree/potree.css">
-<link rel="stylesheet" type="text/css" href="libs/jquery-ui/jquery-ui.min.css">
-<link rel="stylesheet" type="text/css" href="libs/openlayers3/ol.css">
-<link rel="stylesheet" type="text/css" href="libs/spectrum/spectrum.css">
-<link rel="stylesheet" type="text/css" href="libs/jstree/themes/mixed/style.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hudson Esplanade — True Colour</title>
+<link rel="stylesheet" href="build/potree/potree.css">
+<link rel="stylesheet" href="libs/jquery-ui/jquery-ui.min.css">
+<link rel="stylesheet" href="libs/openlayers3/ol.css">
+<link rel="stylesheet" href="libs/spectrum/spectrum.css">
+<link rel="stylesheet" href="libs/jstree/themes/mixed/style.css">
 <style>
-  :root{--ink:#E6ECEE;--dim:#8B9CA4;--edge:#1E2A31;--ground:#07090B;
-        --panel:rgba(9,13,16,.86);--accent:#2AA5B8}
-  html,body{margin:0;height:100%;background:var(--ground);color:var(--ink);
-    font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
-  #potree_render_area{background:var(--ground)!important}
-  .hud{position:absolute;z-index:60}
-  /* right column: identity card, then how-to. One flow so the how-to always
-     sits under the card whatever the card's height. */
-  #right{top:18px;right:18px;display:flex;flex-direction:column;gap:10px;width:360px;
-    max-height:calc(100vh - 180px);overflow-y:auto;scrollbar-width:thin}
-  #card,#howto{background:var(--panel);border:1px solid var(--edge);border-radius:3px;
-    backdrop-filter:blur(8px)}
-  #card{padding:14px 18px 13px}
-  #howto{padding:12px 18px 13px}
-  /* the label is the toggle; override the global button reset rather than
-     nesting a second control inside it */
-  #howto .lbl{font:600 10.5px/1 'IBM Plex Sans Condensed',sans-serif;letter-spacing:.16em;
-    color:var(--dim);text-transform:uppercase;margin:0 0 11px;padding:0;border:0;
-    background:none;width:100%;display:flex;align-items:center;justify-content:space-between;
-    cursor:pointer;transition:color .12s,margin .28s ease}
-  #howto .lbl:hover{color:var(--ink)}
-  #howto .chev{font-size:10px;transition:transform .28s ease;color:var(--accent)}
-  /* 1fr -> 0fr collapses without needing to know the content height */
-  #howto .wrap{display:grid;grid-template-rows:1fr;transition:grid-template-rows .28s ease}
-  #howto .wrap > dl{overflow:hidden;min-height:0}
-  #howto.collapsed .wrap{grid-template-rows:0fr}
-  #howto.collapsed .lbl{margin-bottom:0}
-  #howto.collapsed .chev{transform:rotate(-90deg)}
-  #howto dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 13px;align-items:baseline}
-  #howto dt{font:500 12.5px/1.5 'IBM Plex Mono',monospace;color:var(--accent);white-space:nowrap}
-  #howto dd{margin:0;font-size:14px;line-height:1.5;color:#A7B6BD}
-  /* badge bar: every logo ships with an opaque background, so they sit together
-     on one light chip rather than as three white rectangles on a dark map */
-  /* Bottom-right. Potree's sidebar toggle lives at the top-left and the panel
-     opens leftward over the full height, so anything on that side is either
-     covered or covering the burger. The right edge is the only corner the
-     sidebar never reaches. */
-  #footer{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:9px}
-  /* Four marks in one static row would be a wide slab over the map, so they
-     scroll through a window the size of the old three-logo bar. The track holds
-     the set twice and translates by exactly -50%, i.e. one whole set including
-     its trailing gap, so the loop has no seam. Duplicating with a plain gap and
-     translating -50% would drift by half a gap each cycle. */
-  #brand{background:#F2F5F6;border:1px solid rgba(0,0,0,.10);border-radius:3px;
-    padding:9px 0;box-shadow:0 2px 14px rgba(0,0,0,.45);overflow:hidden;
-    width:clamp(160px,24vw,252px);
-    -webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,
-      #000 calc(100% - 14px),transparent);
-    mask-image:linear-gradient(90deg,transparent,#000 14px,
-      #000 calc(100% - 14px),transparent)}
-  #track{display:flex;width:max-content;animation:marquee 19s linear infinite}
-  #track .set{display:flex;align-items:center;gap:26px;padding-right:26px}
-  #track img{display:block;height:30px;width:auto;flex:0 0 auto}
-  #brand:hover #track{animation-play-state:paused}
-  @keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-  @media (prefers-reduced-motion:reduce){
-    #track{animation:none}
-    #brand{width:auto;overflow-x:auto;-webkit-mask-image:none;mask-image:none}}
-  #card .kicker{font:600 10px/1 'IBM Plex Sans Condensed',sans-serif;letter-spacing:.19em;
-    color:var(--accent);text-transform:uppercase}
-  #card h1{font:600 20px/1.2 'IBM Plex Sans Condensed',sans-serif;margin:8px 0 5px}
-  #card p{margin:0;font-size:13.5px;line-height:1.55;color:#A7B6BD}
-  #card .stat{margin-top:9px;padding-top:9px;border-top:1px solid var(--edge);
-    font:500 11.5px/1.6 'IBM Plex Mono',monospace;color:var(--dim);font-variant-numeric:tabular-nums}
-  #card .stat b{color:var(--ink);font-weight:500}
-  /* One row spanning the full width instead of two independently anchored
-     corners -- anchored separately, the control groups grow rightward until
-     they run under the badge bar on a wide screen. */
-  #bottom{left:18px;right:18px;bottom:18px;display:flex;align-items:flex-end;
-    justify-content:space-between;gap:18px;pointer-events:none}
-  #bottom > *{pointer-events:auto}
-  #bar{display:flex;gap:20px;align-items:flex-end;flex-wrap:wrap;flex:1 1 auto;min-width:0}
-  .grp{background:var(--panel);border:1px solid var(--edge);border-radius:3px;
-    padding:9px 11px;backdrop-filter:blur(8px)}
-  .grp .lbl{font:600 9px/1 'IBM Plex Sans Condensed',sans-serif;letter-spacing:.16em;
-    color:var(--dim);text-transform:uppercase;margin-bottom:7px}
-  .row{display:flex;gap:5px;align-items:center}
-  button{font:500 12px/1 'IBM Plex Sans',sans-serif;color:var(--ink);background:transparent;
-    border:1px solid var(--edge);border-radius:2px;padding:7px 11px;cursor:pointer;
-    transition:background .12s,border-color .12s,color .12s}
-  button:hover{border-color:var(--accent);color:#fff}
-  button.on{background:var(--accent);border-color:var(--accent);color:#04191D}
-  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  input[type=range]{accent-color:var(--accent);width:110px}
-  #hint{font:400 11px/1.6 'IBM Plex Mono',monospace;color:#7E8E96;text-align:right;
-    text-shadow:0 1px 3px rgba(0,0,0,.8)}
-  #boot{position:fixed;inset:0;z-index:120;display:flex;align-items:center;
-    justify-content:center;background:var(--ground);transition:opacity .6s}
-  #boot .inner{text-align:center}
-  #boot .marks{display:flex;align-items:center;justify-content:center;gap:20px;flex-wrap:wrap;
-    background:#F2F5F6;border-radius:4px;padding:16px 24px;box-shadow:0 4px 30px rgba(0,0,0,.5)}
-  #boot .marks img{display:block;height:46px;width:auto;opacity:0;
-    animation:rise .55s cubic-bezier(.2,.7,.3,1) forwards}
-  #boot .marks img:nth-child(1){animation-delay:.10s}
-  #boot .marks img:nth-child(3){animation-delay:.24s}
-  #boot .marks img:nth-child(5){animation-delay:.38s}
-  #boot .marks img:nth-child(7){animation-delay:.52s}
-  #boot .marks .sep{width:1px;height:38px;background:rgba(0,0,0,.14);opacity:0;
-    animation:rise .5s ease forwards .34s}
-  #boot .stage{margin-top:26px;opacity:0;transition:opacity .45s}
-  #boot .stage.on{opacity:1}
-  #boot span{font:500 11.5px/1 'IBM Plex Mono',monospace;color:var(--dim);
-    letter-spacing:.04em;font-variant-numeric:tabular-nums}
-  #boot .bar{margin:14px auto 0;width:260px;height:5px;background:var(--edge);
-    border-radius:3px;overflow:hidden}
-  #boot .bar i{display:block;height:100%;width:0;border-radius:3px;background:var(--accent);
-    transition:width .45s cubic-bezier(.3,.8,.4,1)}
-  @keyframes rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
-  @media (prefers-reduced-motion:reduce){
-    #boot .marks img,#boot .marks .sep{animation:none;opacity:1}}
-  /* Below 900px the bottom row stacks rather than hiding anything -- last time
-     the two corners were anchored independently and grew into each other. */
-  @media (max-width:900px){
-    #right{width:auto;left:18px;max-height:42vh}
-    #bottom{flex-direction:column;align-items:stretch;gap:11px}
-    #footer{align-items:flex-start}
-    #hint{text-align:left}
-  }
-  @media (max-width:720px){#hint{display:none}}
+  html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden}
+  #potree_render_area{position:absolute;inset:0}
+  #hud{position:absolute;top:12px;left:12px;z-index:50;
+       font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#dfe4ea;
+       background:rgba(14,17,21,.86);border:1px solid #2a313b;border-radius:8px;
+       padding:12px 14px;backdrop-filter:blur(6px);width:264px}
+  #hud h1{margin:0 0 9px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#8fb8ff}
+  #hud .r{display:flex;justify-content:space-between;gap:12px;margin:2px 0}
+  #hud .k{color:#8c96a3}
+  #hud label{display:block;margin:10px 0 2px;color:#8c96a3}
+  #hud input[type=range]{width:100%}
+  #hud .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+  #hud button{background:#1b2129;border:1px solid #38414e;color:#dfe4ea;border-radius:5px;
+              padding:5px 8px;font:11.5px ui-monospace,monospace;cursor:pointer}
+  #hud button:hover{border-color:#5a93ff;color:#fff}
+  #hud hr{border:0;border-top:1px solid #262d36;margin:11px 0 3px}
+  #load{position:absolute;inset:0;display:grid;place-items:center;z-index:99;
+        background:#0b0d10;color:#8fb8ff;font:14px ui-monospace,monospace}
 </style>
 </head>
 <body>
+<div id="potree_render_area"></div>
+<div id="load">loading octree…</div>
+<div id="hud">
+  <h1>Hudson Esplanade</h1>
+  <div class="r"><span class="k">points</span><span id="npts">…</span></div>
+  <div class="r"><span class="k">source</span><span id="csrc">…</span></div>
+  <div class="r"><span class="k">extent</span><span id="cext">…</span></div>
+
+  <hr>
+  <label>walk the esplanade (1.1 km)</label>
+  <div class="row">
+    <button data-wp="0">south</button>
+    <button data-wp="1">·</button>
+    <button data-wp="2">mid</button>
+    <button data-wp="3">·</button>
+    <button data-wp="4">north</button>
+  </div>
+  <div class="row">
+    <button id="over">overview</button>
+    <button id="cloud">cloud: clean3</button>
+    <button id="nav">nav: rail</button>
+  </div>
+  <div id="navhelp" style="margin-top:6px;font-size:11px;line-height:1.6;opacity:.75">
+    <b>W A S D</b> / <b>arrows</b> move &middot; <b>drag</b> look<br><b>PgUp / PgDn</b> up &amp; down &middot; <b>scroll</b> speed
+  </div>
+
+  <hr>
+  <label>point size <span id="psv">0.3</span></label>
+  <input id="ps" type="range" min="0.3" max="5" step="0.1" value="0.3">
+  <label>point budget <span id="pbv">60 M</span></label>
+  <input id="pb" type="range" min="1" max="60" step="1" value="60">
+  <div class="row">
+    <button id="edl">EDL: on</button>
+    <button id="mode">size: adaptive</button>
+    <button id="shape">shape: paraboloid</button>
+  </div>
+</div>
+
 <script src="libs/jquery/jquery-3.1.1.min.js"></script>
 <script src="libs/spectrum/spectrum.js"></script>
 <script src="libs/jquery-ui/jquery-ui.min.js"></script>
@@ -148,322 +82,260 @@
 <script src="libs/three.js/build/three.js"></script>
 <script src="build/potree/potree.820ea479.js"></script>
 <script src="libs/plasio/js/laslaz.js"></script>
-
-<div class="potree_container" style="position:absolute;width:100%;height:100%;left:0;top:0">
-  <div id="potree_render_area"></div>
-  <div id="potree_sidebar_container"></div>
-</div>
-
-<div class="hud" id="right">
-  <div id="card">
-    <div class="kicker">ASAS Labs &middot; LiDAR survey</div>
-    <h1>Hudson River Park Esplanade</h1>
-    <p>Pier 40 to Pier 25, Tribeca. Two survey runs, out and back, merged into one
-       georeferenced point cloud.</p>
-    <div class="stat">
-      <b>102,686,809</b> points &mdash; the complete map<br>
-      <b>2,161 m</b> surveyed &middot; <b>1,090 m</b> corridor<br>
-      <b>3.7 cm</b> point spacing near the path
-    </div>
-  </div>
-  <div id="howto">
-    <button class="lbl" id="howtoBtn" aria-expanded="true" aria-controls="howtoBody">
-      How to use <span class="chev" aria-hidden="true">&#9662;</span>
-    </button>
-    <div class="wrap" id="howtoBody"><dl>
-      <dt>drag</dt><dd>orbit around the corridor</dd>
-      <dt>right-drag</dt><dd>pan sideways</dd>
-      <dt>scroll</dt><dd>zoom &mdash; detail sharpens as you close in</dd>
-      <dt>Go to</dt><dd>jump to either pier or the whole run</dd>
-      <dt>Colour by</dt><dd>height separates canopy and lamp posts from the ground</dd>
-      <dt>Detail</dt><dd>raise if your machine can take it; lower if it stutters</dd>
-      <dt>Basemap</dt><dd>street map draped under the cloud, to place yourself</dd>
-    </dl></div>
-  </div>
-</div>
-
-<div class="hud" id="bottom">
-<div id="bar">
-  <div class="grp">
-    <div class="lbl">Go to</div>
-    <div class="row">
-      <button data-view="all" class="on">Whole corridor</button>
-      <button data-view="p40">Pier 40</button>
-      <button data-view="p25">Pier 25</button>
-    </div>
-  </div>
-  <div class="grp">
-    <div class="lbl">Colour by</div>
-    <div class="row">
-      <button data-attr="elevation" class="on">Height</button>
-      <button data-attr="intensity">Reflectivity</button>
-      <button data-attr="rgba">Surface</button>
-    </div>
-  </div>
-  <div class="grp">
-    <div class="lbl">Detail &mdash; <span id="budgetv">2</span> M</div>
-    <div class="row"><input id="budget" type="range" min="1" max="24" step="1" value="2"></div>
-  </div>
-  <div class="grp">
-    <div class="lbl">Point size</div>
-    <div class="row"><input id="ptsize" type="range" min="1" max="5" step="1" value="1"></div>
-  </div>
-  <div class="grp">
-    <div class="lbl">Height band &mdash; 0&ndash;<span id="ehv">12</span> m</div>
-    <div class="row"><input id="ehi" type="range" min="4" max="20" step="1" value="12"></div>
-  </div>
-  <div class="grp">
-    <div class="lbl">View</div>
-    <div class="row">
-      <button id="btnEdl" class="on">Shading</button>
-      <button id="btnMap" class="on">Basemap</button>
-      <button id="btnInv">Invert</button>
-      <button id="btnBg">Light</button>
-      <button id="btnTools">Tools</button>
-    </div>
-  </div>
-</div>
-  <div id="footer">
-    <div id="hint">basemap &copy; OpenStreetMap contributors &middot; survey &copy; ASAS Labs</div>
-    <div id="brand"><div id="track">
-      <div class="set">
-        <img src="logos/asas_t.png" alt="ASAS Labs">
-        <img src="logos/nyu_t.png" alt="New York University">
-        <img src="logos/cuny_t.png" alt="CUNY">
-        <img src="logos/hrpk_t.png" alt="Hudson River Park">
-      </div>
-      <div class="set" aria-hidden="true">
-        <img src="logos/asas_t.png" alt="">
-        <img src="logos/nyu_t.png" alt="">
-        <img src="logos/cuny_t.png" alt="">
-        <img src="logos/hrpk_t.png" alt="">
-      </div>
-    </div></div>
-  </div>
-</div>
-<div id="boot"><div class="inner">
-  <div class="marks">
-    <img src="logos/asas_t.png" alt="ASAS Labs">
-    <div class="sep"></div>
-    <img src="logos/nyu_t.png" alt="New York University">
-    <div class="sep"></div>
-    <img src="logos/cuny_t.png" alt="CUNY">
-    <div class="sep"></div>
-    <img src="logos/hrpk_t.png" alt="Hudson River Park">
-  </div>
-  <div class="stage" id="bootstage">
-    <span id="bootmsg">Preparing 102.7 million points</span>
-    <div class="bar"><i id="bootbar"></i></div>
-  </div>
-</div></div>
-
 <script>
-// Map frame is local ENU metres, so these are the survey's own coordinates.
-const VIEWS = {
-  all: [[560, -520, 760], [-70, -510, 0]],
-  p40: [[95, 85, 105], [-10, -40, 2]],
-  p25: [[-40, -880, 105], [-140, -1000, 2]]
+// NOTE: never declare a top-level `const $` here -- it shadows window.$ for
+// every script on the page and Potree's viewer.js then hits it in the TDZ.
+const el = id => document.getElementById(id);
+
+const viewer = new Potree.Viewer(el("potree_render_area"));
+viewer.setEDLEnabled(true);
+viewer.setEDLRadius(1.0);
+viewer.setEDLStrength(1.0);
+viewer.setFOV(60);
+viewer.setBackground("gradient");
+
+// PotreeConverter forces a CUBIC bounding box, whose centre for this ribbon of
+// data sits ~715 m away in empty sky. fitToScreen() aims there, which is why
+// zoom appears to stall. These waypoints are measured from the actual points.
+const WP = [
+  {p:[-145.2,-1035.7,1.9], l:[-140.0,-980.0,1.4]},
+  {p:[-113.3, -782.7,1.9], l:[-105.0,-730.0,1.4]},
+  {p:[ -63.1, -529.8,1.9], l:[ -55.0,-478.0,1.4]},
+  {p:[ -26.3, -276.9,1.9], l:[ -20.0,-225.0,1.4]},
+  {p:[  -1.4,  -23.9,1.9], l:[   2.0,  10.0,1.4]},
+];
+const CENTROID = [-75.0,-582.7,2.1];
+
+function goto(i){
+  const w = WP[i];
+  viewer.scene.view.position.set(...w.p);
+  viewer.scene.view.lookAt(new THREE.Vector3(...w.l));
+}
+function overview(){
+  viewer.scene.view.position.set(CENTROID[0]+260, CENTROID[1]-430, 340);
+  viewer.scene.view.lookAt(new THREE.Vector3(...CENTROID));
+}
+
+viewer.setPointBudget(+el("pb").value * 1e6);   // keep in step with the slider
+let PC = null;
+Potree.loadPointCloud("pointclouds/run2_clean3/metadata.json", "hudson", e => {
+  PC = e.pointcloud;
+  const m = PC.material;
+  const attrs = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
+                  && PC.pcoGeometry.pointAttributes.attributes) || []).map(a => a.name);
+  console.log("point attributes:", attrs);
+  m.activeAttributeName = attrs.includes("rgba") ? "rgba"
+                        : attrs.includes("rgb")  ? "rgb" : "elevation";
+  console.log("using attribute:", m.activeAttributeName);
+  m.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+  m.size  = +el("ps").value;
+  m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
+  viewer.scene.addPointCloud(PC);
+  stats(PC, "pointclouds/run2_clean3/metadata.json");
+  goto(0);                      // start inside the data, not at the cube centre
+  el("load").remove();
+});
+
+function stats(pc, url){
+  // Read the real numbers from metadata.json. pcoGeometry.numPoints is
+  // undefined for octree-2.0 clouds, and its boundingBox is the padded CUBE
+  // (1093 m a side), not the data -- which is why this panel said
+  // "? points / 1093 x 1093 m".
+  el("csrc").textContent = url.split("/")[1];
+  fetch(url).then(r => r.json()).then(m => {
+    el("npts").textContent = (m.points / 1e6).toFixed(1) + " M";
+    // metadata has no tightBoundingBox; the real extent lives on the
+    // position attribute. boundingBox is the padded cube (1093^3).
+    const pa = (m.attributes || []).find(a => a.name === "position");
+    const bb = pa ? {min: pa.min, max: pa.max} : m.boundingBox;
+    el("cext").textContent = Math.round(bb.max[0] - bb.min[0]) + " x "
+                           + Math.round(bb.max[1] - bb.min[1]) + " x "
+                           + Math.round(bb.max[2] - bb.min[2]) + " m";
+    console.log("LOADED", url, m.points, "pts;  clouds in scene:",
+                viewer.scene.pointclouds.length);
+  }).catch(e => console.warn("metadata read failed", e));
+}
+
+function dropCloud(pc){
+  // Potree renders and streams from viewer.scene.pointclouds. Removing the
+  // object from scenePointCloud alone leaves it in that array, so the old
+  // cloud keeps loading nodes and keeps drawing on top of the new one.
+  const arr = viewer.scene.pointclouds;
+  const i = arr.indexOf(pc);
+  if (i >= 0) arr.splice(i, 1);
+  viewer.scene.scenePointCloud.remove(pc);
+  if (pc.pcoGeometry && pc.pcoGeometry.root) pc.pcoGeometry.root.dispose && pc.pcoGeometry.root.dispose();
+  pc.visible = false;
+}
+
+let whichCloud = 0;
+const CLOUD_BASE = location.hostname.endsWith("github.io")
+  ? "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/metadata.json"
+  : "pointclouds/run2_clean3/metadata.json";   // local copy when served from disk
+const CLOUDS = [["clean3 (best+votes)", CLOUD_BASE]];
+el("cloud").onclick = () => {
+  whichCloud = (whichCloud + 1) % CLOUDS.length;
+  const [name, url] = CLOUDS[whichCloud];
+  el("cloud").textContent = "cloud: " + name;
+  if (PC) dropCloud(PC);
+  Potree.loadPointCloud(url, name, e => {
+    PC = e.pointcloud;
+    const m = PC.material;
+    const at = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
+                 && PC.pcoGeometry.pointAttributes.attributes) || []).map(a => a.name);
+    if (at.includes("rgba") || at.includes("rgb")) {
+      m.activeAttributeName = at.includes("rgba") ? "rgba" : "rgb";
+    } else {
+      // intensity map: no RGB, so shade reflectivity with a rainbow ramp,
+      // which is what the mobile-mapping scans you have seen are showing.
+      m.activeAttributeName = "intensity";
+      m.gradient = Potree.Gradients.RAINBOW;
+      m.intensityRange = [0, 65535];
+    }
+    m.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
+    m.size = +el("ps").value;
+    m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
+    viewer.scene.addPointCloud(PC);
+    stats(PC, url);
+  });
 };
 
-// The marks land first, then the loading state fades in under them, so the
-// splash reads as an identity rather than a progress bar with logos attached.
-// A warm cache can have all ten segments in well under a second, which would
-// flash the splash past before anyone reads it, so hold a floor on it.
-const BOOT_T0 = performance.now();
-const BOOT_MIN_MS = 4000;
-setTimeout(() => {
-  const s = document.getElementById("bootstage");
-  if (s) s.classList.add("on");
-}, 900);
+document.querySelectorAll("[data-wp]").forEach(b =>
+  b.onclick = () => goto(+b.dataset.wp));
+el("over").onclick = overview;
 
-const viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
-viewer.setEDLEnabled(true);
-viewer.setEDLRadius(1.4);
-viewer.setEDLStrength(0.45);
-viewer.setFOV(60);
-viewer.setPointBudget(2_000_000);
-viewer.setBackground("black");
-viewer.setDescription("");
-// Potree's own sidebar is optional here -- this page has its own controls and
-// only the "Tools" button exposes it. Its init has thrown before, so never let
-// it take the page down with it.
-try { viewer.loadGUI(() => { try { viewer.setLanguage('en'); } catch (e) {} }); }
-catch (e) { console.warn('Potree sidebar unavailable:', e.message); }
 
-const clouds = [];
-let PT_SIZE = 1;
-function flyTo(key, animate){
-  const [eye, tgt] = VIEWS[key];
-  const v = viewer.scene.view;
-  // Potree 1.8 bundles three.js rather than exposing it globally, so use
-  // Potree's own view API instead of constructing THREE objects here.
-  if (animate === false){ v.position.set(eye[0], eye[1], eye[2]); v.lookAt(tgt[0], tgt[1], tgt[2]); }
-  else { v.setView(eye, tgt, 900); }
+// ---------------------------------------------------------------- rail mode
+// Free first-person flight is the wrong control scheme for a 1.1 km ribbon of
+// data: any downward tilt walks you through the ground, and there is nothing
+// to see off the path because nothing off the path was captured. So the
+// default is a RAIL -- the camera rides the trajectory the vehicle actually
+// drove, resampled to one point per metre from splat2/cameras.json, the same
+// track splat_fly.py follows when it renders the video.
+let RAIL = null, railS = 0, railYaw = 0, railPitch = 0, railEye = 0, railOn = false;
+const RAILSPD = 14;     // metres/sec held
+const TURNSPD = 1.5;    // radians/sec held
+const keysDown = Object.create(null);
+
+fetch("path.json").then(r => r.json()).then(d => {
+  RAIL = d;
+  el("railinfo") && (el("railinfo").textContent = d.n + " points · " + Math.round(d.length) + " m");
+}).catch(e => console.warn("path.json unavailable, rail disabled:", e.message));
+
+addEventListener("keydown", e => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  keysDown[e.code] = true;
+  if (railOn && ["KeyW","KeyS","KeyA","KeyD","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown"].includes(e.code)) e.preventDefault();
+});
+addEventListener("keyup", e => { keysDown[e.code] = false; });
+
+function railPos(sMetres){
+  const n = RAIL.n, f = Math.max(0, Math.min(n - 1.001, sMetres / RAIL.step));
+  const i = Math.floor(f), t = f - i, a = RAIL.pos[i], b = RAIL.pos[Math.min(i + 1, n - 1)];
+  let ya = RAIL.yaw[i], yb = RAIL.yaw[Math.min(i + 1, n - 1)];
+  let dy = yb - ya; while (dy >  Math.PI) dy -= 2*Math.PI; while (dy < -Math.PI) dy += 2*Math.PI;
+  return { x: a[0]+(b[0]-a[0])*t, y: a[1]+(b[1]-a[1])*t, z: a[2]+(b[2]-a[2])*t, yaw: ya + dy*t };
 }
 
-// The map is served as ten corridor segments, each its own octree, because a
-// single 645 MB octree.bin cannot be pushed to GitHub. Potree renders any number
-// of point clouds in one scene, so the split is invisible once loaded -- and each
-// segment streams independently, so the corridor fills in rather than blocking.
-// A visible failure beats a black screen. Anything thrown during load or
-// render lands here instead of leaving the splash up forever.
-function showError(msg){
-  const b = document.getElementById("boot");
-  if (b) {
-    const m = document.getElementById("bootmsg");
-    if (m) { m.textContent = msg; m.style.color = "#C6522E"; }
+let railLast = performance.now();
+function railStep(){
+  requestAnimationFrame(railStep);
+  if (!railOn || !RAIL) { railLast = performance.now(); return; }
+  const now = performance.now();
+  const dt = Math.min((now - railLast) / 1000, 0.1); railLast = now;
+  const ctrl = keysDown.ControlLeft || keysDown.ControlRight;
+
+  if (!ctrl){
+    if (keysDown.KeyW || keysDown.ArrowUp)    railS += RAILSPD * dt;
+    if (keysDown.KeyS || keysDown.ArrowDown)  railS -= RAILSPD * dt;
+    if (keysDown.KeyA || keysDown.ArrowLeft)  railYaw += TURNSPD * dt;
+    if (keysDown.KeyD || keysDown.ArrowRight) railYaw -= TURNSPD * dt;
+  } else {
+    // Ctrl + left/right: pivot on the spot, clockwise / anticlockwise.
+    if (keysDown.ArrowRight || keysDown.KeyD) railYaw -= TURNSPD * 1.6 * dt;
+    if (keysDown.ArrowLeft  || keysDown.KeyA) railYaw += TURNSPD * 1.6 * dt;
   }
-  console.error(msg);
+  if (keysDown.PageUp)   railEye += 3 * dt;
+  if (keysDown.PageDown) railEye -= 3 * dt;
+  railEye = Math.max(-1.0, Math.min(40, railEye));
+  railS   = Math.max(0, Math.min(RAIL.length, railS));
+  railPitch = Math.max(-1.2, Math.min(1.2, railPitch));
+
+  const p = railPos(railS);
+  const yaw = p.yaw + railYaw, cp = Math.cos(railPitch);
+  const v = viewer.scene.view;
+  v.position.set(p.x, p.y, p.z + railEye);
+  v.lookAt(new THREE.Vector3(
+    p.x + Math.cos(yaw) * 10 * cp,
+    p.y + Math.sin(yaw) * 10 * cp,
+    p.z + railEye + Math.sin(railPitch) * 10));
+
+  const ri = el("railpos");
+  if (ri) ri.textContent = Math.round(railS) + " m of " + Math.round(RAIL.length);
 }
-window.addEventListener("error", e => showError("Error: " + (e.message || e.type)));
+requestAnimationFrame(railStep);
 
-fetch("manifest.json").then(r => r.json()).then(man => {
-  const bootbar = document.getElementById("bootbar");
-  const bootmsg = document.getElementById("bootmsg");
-  const boot = document.getElementById("boot");
-  let done = 0, failed = 0, lifted = false;
-
-  const total = man.segments.length;
-  // Lift once every segment has SETTLED -- loaded or failed -- so the count runs
-  // all the way to 10 and is actually worth watching. Keying on success alone
-  // would hang forever on one bad segment (that bug left the overlay covering a
-  // perfectly good map); keying on the first success hid segments 2..10.
-  const settled = () => done + failed;
-  const update = () => {
-    if (bootbar) bootbar.style.width = (settled() / total * 100).toFixed(1) + "%";
-    if (bootmsg && !lifted) {
-      bootmsg.textContent = failed
-        ? `Loading map  ${done} / ${total} segments  (${failed} failed)`
-        : `Loading map  ${done} / ${total} segments`;
-    }
-    if (settled() === total) {
-      if (bootmsg) bootmsg.textContent = failed
-        ? `Loaded ${done} of ${total} segments`
-        : `Ready \u2014 ${total} segments`;
-      setTimeout(lift, 450);        // let the finished bar be seen
-    }
-  };
-
-  const lift = () => {
-    if (lifted || !boot) return;
-    lifted = true;
-    const held = Math.max(0, BOOT_MIN_MS - (performance.now() - BOOT_T0));
-    setTimeout(() => {
-      boot.style.opacity = 0;
-      setTimeout(() => boot.parentNode && boot.remove(), 650);
-    }, held);
-  };
-  // hard backstop: never hold the splash longer than this, whatever happens
-  setTimeout(() => { if (!lifted) { showError("Load timed out — showing what loaded"); lift(); } }, 25000);
-
-  man.segments.forEach(seg => {
-    try {
-      Potree.loadPointCloud(`pointclouds/${seg}/metadata.json`, seg, e => {
-        try {
-          const pc = e.pointcloud, m = pc.material;
-          m.activeAttributeName = "elevation";
-          m.gradient = Potree.Gradients.RAINBOW;
-          m.elevationRange = [-1, 12];
-          m.intensityRange = [0, 20000];
-          m.pointSizeType = Potree.PointSizeType.FIXED;
-          m.size = PT_SIZE;
-          m.shape = Potree.PointShape.SQUARE;
-          viewer.scene.addPointCloud(pc);
-          clouds.push(pc);
-          done++;
-          if (done === 1) flyTo("all", false);
-          update();
-        } catch (err) { failed++; showError("Segment " + seg + " failed: " + err.message); update(); }
-      });
-    } catch (err) { failed++; showError("Could not start " + seg + ": " + err.message); update(); }
+// drag to look, only in rail mode
+(function(){
+  const dom = viewer.renderer.domElement;
+  let dragging = false, lx = 0, ly = 0;
+  dom.addEventListener("mousedown", e => { if (railOn && e.button === 0){ dragging = true; lx = e.clientX; ly = e.clientY; } });
+  addEventListener("mouseup", () => dragging = false);
+  addEventListener("mousemove", e => {
+    if (!dragging || !railOn) return;
+    railYaw   -= (e.clientX - lx) * 0.004;
+    railPitch -= (e.clientY - ly) * 0.004;
+    lx = e.clientX; ly = e.clientY;
   });
-}).catch(e => showError("Could not read manifest.json: " + e.message));
+})();
 
-function group(sel, fn){
-  document.querySelectorAll(sel).forEach(b => b.addEventListener("click", () => {
-    document.querySelectorAll(sel).forEach(o => o.classList.remove("on"));
-    b.classList.add("on"); fn(b);
-  }));
+let navMode = 0;
+const NAVS = [["rail",  null],
+              ["walk",  () => viewer.fpControls],
+              ["orbit", () => viewer.orbitControls],
+              ["earth", () => viewer.earthControls]];
+const NAVHELP = {
+  rail:  "<b>W S</b> / <b>&uarr; &darr;</b> along the driven path<br><b>A D</b> / <b>&larr; &rarr;</b> turn &middot; <b>Ctrl + &larr; &rarr;</b> pivot in place<br><b>drag</b> look &middot; <b>PgUp / PgDn</b> rise &amp; drop<br><span id=\"railpos\">0 m</span> &middot; <span id=\"railinfo\">loading path</span>",
+  walk:  "<b>W A S D</b> / <b>arrows</b> walk &middot; <b>drag</b> look<br><b>PgUp / PgDn</b> rise &amp; drop &middot; <b>scroll</b> speed<br>lost? press <b>south</b> or <b>mid</b> to return",
+  orbit: "<b>drag</b> orbit &middot; <b>right-drag</b> pan &middot; <b>scroll</b> zoom",
+  earth: "<b>drag</b> pan the ground &middot; <b>scroll</b> zoom"
+};
+function applyNav(){
+  const [name, get] = NAVS[navMode];
+  railOn = (name === "rail");
+  // In rail mode Potree's own controls must not also move the camera, or the
+  // two fight each other every frame. Neutralise its keys and rotation and
+  // drive position/orientation ourselves.
+  const c = get ? get() : viewer.fpControls;
+  if (c) viewer.setControls(c);
+  if (viewer.fpControls){
+    viewer.fpControls.keys = railOn
+      ? {FORWARD:[],BACKWARD:[],LEFT:[],RIGHT:[],UP:[],DOWN:[]}
+      : {FORWARD:[87,38],BACKWARD:[83,40],LEFT:[65,37],RIGHT:[68,39],UP:[82,33],DOWN:[70,34]};
+    viewer.fpControls.rotationSpeed = railOn ? 0 : 200;
+  }
+  // Walking, not flying. Potree's FirstPersonControls sends you along the view
+  // direction, so any downward tilt drives the camera into the ground.
+  // lockElevation zeroes the z component of that direction, keeping forward
+  // and back horizontal at eye height; PgUp / PgDn remain the only way up.
+  if (viewer.fpControls) viewer.fpControls.lockElevation = (name === "walk");
+  viewer.setMoveSpeed(name === "walk" ? 3 : 8);
+  el("nav").textContent = "nav: " + name;
+  const h = el("navhelp"); if (h) h.innerHTML = NAVHELP[name] || "";
 }
-group("[data-view]", b => flyTo(b.dataset.view));
-group("[data-attr]", b => clouds.forEach(c => c.material.activeAttributeName = b.dataset.attr));
+el("nav").onclick = () => { navMode = (navMode + 1) % NAVS.length; applyNav(); };
+applyNav();               // start in walk, not orbit
 
-document.getElementById("budget").addEventListener("input", e => {
-  const m = parseInt(e.target.value, 10);
-  viewer.setPointBudget(m * 1_000_000);
-  document.getElementById("budgetv").textContent = m;
-});
-// OpenStreetMap laid flat under the cloud, so you can tell which stretch of the
-// esplanade you are looking at without recognising it by shape. The map is
-// georeferenced, so this is a true overlay -- the tiles were resampled onto the
-// survey's own ENU grid rather than stretched to the bounding box.
-let basemap = null;
-fetch("basemap.json").then(r => r.json()).then(b => {
-  const w = b.x1 - b.x0, h = b.y1 - b.y0;
-  const tex = new THREE.TextureLoader().load("basemap.jpg");
-  tex.anisotropy = 8;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  // Draped, not flat. The esplanade climbs 5.6 m end to end and dips under the
-  // piers, so a flat plane is buried at one end and floating at the other. The
-  // heightfield comes from the cloud's own ground returns and sits 0.35 m below
-  // them. PlaneGeometry lays out vertices row-major from +Y, which matches the
-  // heightfield's north-first row order and the texture's orientation.
-  const Plane = THREE.PlaneBufferGeometry || THREE.PlaneGeometry;
-  const geo = new Plane(w, h, b.nx - 1, b.ny - 1);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) pos.setZ(i, b.heights[i]);
-  pos.needsUpdate = true;
-  geo.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-    map: tex, side: THREE.DoubleSide, depthWrite: true}));
-  mesh.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0);
-  basemap = mesh;
-  viewer.scene.scene.add(mesh);
-  console.log(`basemap draped: ${b.nx}x${b.ny} cells`);
-}).catch(e => {
-  // a silent catch here hid a real TypeError for a whole iteration
-  console.error("BASEMAP FAILED:", e);
-  const b = document.getElementById("btnMap");
-  if (b) { b.classList.remove("on"); b.textContent = "Basemap ✗"; b.title = String(e); }
-});
-
-// Inverting is just remapping the stop positions and reversing; the colour
-// objects are reused, so this needs no THREE constructors.
-const G_NORMAL = Potree.Gradients.RAINBOW;
-const G_INVERT = G_NORMAL.map(s => [1 - s[0], s[1]]).reverse();
-
-document.getElementById("btnMap").addEventListener("click", function(){
-  this.classList.toggle("on");
-  if (basemap) basemap.visible = this.classList.contains("on");
-});
-document.getElementById("btnInv").addEventListener("click", function(){
-  this.classList.toggle("on");
-  const g = this.classList.contains("on") ? G_INVERT : G_NORMAL;
-  clouds.forEach(c => c.material.gradient = g);
-});
-document.getElementById("ehi").addEventListener("input", e => {
-  const hi = parseInt(e.target.value, 10);
-  clouds.forEach(c => c.material.elevationRange = [-1, hi]);
-  document.getElementById("ehv").textContent = hi;
-});
-document.getElementById("ptsize").addEventListener("input", e => {
-  PT_SIZE = parseInt(e.target.value, 10);
-  clouds.forEach(c => c.material.size = PT_SIZE);
-});
-document.getElementById("btnBg").addEventListener("click", function(){
-  const light = !this.classList.contains("on");
-  this.classList.toggle("on", light);
-  viewer.setBackground(light ? "white" : "black");
-  document.getElementById("potree_render_area").style.background = light ? "#F4F6F7" : "";
-});
-document.getElementById("btnEdl").addEventListener("click", function(){
-  this.classList.toggle("on");
-  viewer.setEDLEnabled(this.classList.contains("on"));
-});
-document.getElementById("btnTools").addEventListener("click", function(){
-  this.classList.toggle("on");
-  viewer.toggleSidebar();
-});
+el("ps").oninput = e => { const v=+e.target.value; el("psv").textContent=v.toFixed(1); if(PC) PC.material.size=v; };
+el("pb").oninput = e => { const v=+e.target.value; el("pbv").textContent=v+" M"; viewer.setPointBudget(v*1e6); };
+let edlOn = true;
+el("edl").onclick = () => { edlOn=!edlOn; viewer.setEDLEnabled(edlOn); el("edl").textContent="EDL: "+(edlOn?"on":"off"); };
+let adaptive = true;
+el("mode").onclick = () => {
+  adaptive = !adaptive;
+  if (PC) PC.material.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
+  el("mode").textContent = "size: " + (adaptive ? "adaptive" : "fixed");
+};
 </script>
 </body>
 </html>
