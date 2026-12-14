@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hudson Esplanade Walkthrough</title>
+<style>
+  :root{
+    --ink:#0f1417; --ink-2:#44555e; --ink-3:#7d9099;
+    --ground:#eceee9; --panel:rgba(255,255,255,.88); --line:#c3cbc6;
+    --accent:#1d6a5a;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ink:#eef2f0; --ink-2:#a9b8b4; --ink-3:#7c8c88;
+      --ground:#0d1113; --panel:rgba(18,24,26,.86); --line:#2b3639;
+      --accent:#5fd3b2;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--ground);color:var(--ink);
+    font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  #stage{position:fixed;inset:0}
+  .panel{position:fixed;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;backdrop-filter:blur(8px);padding:14px 16px;font-size:13px;line-height:1.5}
+  #hud{left:16px;top:16px;min-width:228px}
+  #hud h1{margin:0 0 2px;font-size:15px;letter-spacing:-.01em}
+  #hud .sub{color:var(--ink-3);font-size:11.5px;margin-bottom:10px}
+  #hud dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}
+  #hud dt{color:var(--ink-2)}
+  #hud dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+  #keys{right:16px;bottom:16px;max-width:260px}
+  #keys b{display:inline-block;min-width:74px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11.5px;color:var(--accent)}
+  #gate{position:fixed;inset:0;display:grid;place-items:center;background:var(--ground);z-index:9;
+    text-align:center;padding:24px}
+  #gate .card{max-width:430px}
+  #gate h2{font-size:21px;margin:0 0 8px;letter-spacing:-.02em}
+  #gate p{color:var(--ink-2);margin:0 0 18px;font-size:13.5px;line-height:1.6}
+  #go{font:inherit;font-size:14px;padding:11px 26px;border-radius:999px;border:1px solid var(--accent);
+    background:var(--accent);color:var(--ground);cursor:pointer}
+  #go:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+  #note{color:var(--ink-3);font-size:11.5px;margin-top:16px;line-height:1.5}
+  .bar{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:9px}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="hud" class="panel" hidden>
+  <h1>Hudson Esplanade</h1>
+  <div class="sub">R5 &middot; 30,000 iterations</div>
+  <dl>
+    <dt>Position</dt><dd id="m-pos">&mdash;</dd>
+    <dt>Chunk</dt><dd id="m-chunk">&mdash;</dd>
+    <dt>Loaded</dt><dd id="m-loaded">&mdash;</dd>
+    <dt>Gaussians</dt><dd id="m-gs">&mdash;</dd>
+    <dt>FPS</dt><dd id="m-fps">&mdash;</dd>
+  </dl>
+  <div class="bar"><i id="m-bar"></i></div>
+</div>
+
+<div id="keys" class="panel" hidden>
+  <b>W A S D</b> move<br>
+  <b>&uarr; &darr; &larr; &rarr;</b> move<br>
+  <b>Mouse</b> look<br>
+  <b>Space / C</b> up / down<br>
+  <b>Shift</b> sprint<br>
+  <b>Esc</b> release cursor
+</div>
+
+<div id="err" class="panel" hidden style="left:16px;bottom:16px;max-width:60ch;
+  border-color:#b4473a;white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace;font-size:11.5px"></div>
+<div id="gate">
+  <div class="card">
+    <h2>Walk the esplanade</h2>
+    <p>A 1.14&nbsp;km Gaussian-splat reconstruction, streamed in 60&nbsp;m
+       sections as you move. Click to capture the mouse, then use
+       <strong>WASD</strong> to walk.</p>
+    <button id="go">Enter the map</button>
+    <div id="note">
+      Each section is decimated to 900,000 gaussians and view-dependent colour
+      is dropped, so this is softer than the rendered video. First section is
+      about 28&nbsp;MB.
+    </div>
+  </div>
+</div>
+
+<script>
+window.__errs = [];
+function showErr(m){
+  window.__errs.push(String(m));
+  var e = document.getElementById('err');
+  if (e){ e.hidden = false; e.textContent = window.__errs.join('\n\n').slice(0, 3000); }
+}
+window.addEventListener('error', function(ev){
+  showErr('error: ' + (ev.message || ev.error) + '\n  at ' + (ev.filename||'?') + ':' + (ev.lineno||'?'));
+});
+window.addEventListener('unhandledrejection', function(ev){
+  showErr('unhandled rejection: ' + (ev.reason && (ev.reason.stack || ev.reason.message) || ev.reason));
+});
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "@mkkellogg/gaussian-splats-3d": "https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import * as GS from '@mkkellogg/gaussian-splats-3d';
+
+const BASE   = 'splats/';
+const RADIUS = 95;    // metres: load a chunk whose centre is within this
+const DROP   = 150;   // metres: unload beyond this (hysteresis, > RADIUS)
+const MAXRES = 3;     // never hold more than this many chunks
+
+const $ = id => document.getElementById(id);
+let manifest = null, viewer = null;
+const resident = [];          // chunk indices, in the viewer's own scene order
+let busy = false;
+
+function nearestChunk(p){
+  let best = null, bd = Infinity;
+  for (const c of manifest.chunks){
+    const d = Math.hypot(p.x-c.centre[0], p.y-c.centre[1], p.z-c.centre[2]);
+    if (d < bd){ bd = d; best = c; }
+  }
+  return { chunk: best, dist: bd };
+}
+
+const distTo = (p, i) => {
+  const c = manifest.chunks.find(x => x.index === i);
+  return Math.hypot(p.x-c.centre[0], p.y-c.centre[1], p.z-c.centre[2]);
+};
+
+async function reconcile(pos){
+  if (busy || !manifest) return;
+  busy = true;
+  try {
+    // evict one: furthest resident past DROP, or the furthest if over budget
+    if (resident.length){
+      let worst = -1, wd = -1;
+      resident.forEach((ci, p) => { const d = distTo(pos, ci); if (d > wd){ wd = d; worst = p; } });
+      if (wd > DROP || resident.length > MAXRES){
+        await viewer.removeSplatScene(worst, false);
+        resident.splice(worst, 1);          // everything after it shifts down
+        return;                             // one operation per pass
+      }
+    }
+    // add one: nearest wanted chunk not already resident
+    const want = manifest.chunks
+      .map(c => ({ c, d: distTo(pos, c.index) }))
+      .filter(o => o.d < RADIUS && !resident.includes(o.c.index))
+      .sort((a,b) => a.d - b.d);
+    if (want.length && resident.length < MAXRES){
+      const c = want[0].c;
+      await viewer.addSplatScene(BASE + c.file,
+        { showLoadingUI: false, progressiveLoad: false });
+      resident.push(c.index);               // appended last, matching scene order
+    }
+  } catch (err){
+    showErr('chunk load/unload: ' + (err && (err.stack || err.message) || err));
+  } finally { busy = false; }
+}
+
+let last = performance.now(), fpsAcc = 0, fpsN = 0, sinceCheck = 0;
+function hud(cam){
+  const { chunk, dist } = nearestChunk(cam.position);
+  $('m-pos').textContent   = `${cam.position.x.toFixed(0)}, ${cam.position.z.toFixed(0)}`;
+  $('m-chunk').textContent = chunk ? `${chunk.index} (${chunk.s0.toFixed(0)} m)` : '—';
+  $('m-loaded').textContent= `${resident.length} / ${manifest.chunks.length}`;
+  let g = 0; for (const ci of resident) g += manifest.chunks.find(c=>c.index===ci).count;
+  $('m-gs').textContent    = (g/1e6).toFixed(1) + ' M';
+  $('m-bar').style.width   = (100 * resident.length / MAXRES) + '%';
+}
+
+async function start(){
+  manifest = await (await fetch(BASE + 'manifest.json')).json();
+
+  viewer = new GS.Viewer({
+    cameraUp: [0, 0, 1],
+    initialCameraPosition: manifest.chunks[0].centre,
+    initialCameraLookAt: manifest.chunks[1] ? manifest.chunks[1].centre : [0,0,0],
+    rootElement: $('stage'),
+    selfDrivenMode: true,
+    useBuiltInControls: false,
+    sharedMemoryForWorkers: false,
+    dynamicScene: true
+  });
+
+  const cam = viewer.camera;
+  const dom = viewer.renderer.domElement;
+  dom.addEventListener('click', () => dom.requestPointerLock());
+  const euler = new THREE.Euler(0, 0, 0, 'ZYX');
+  euler.setFromQuaternion(cam.quaternion);
+  addEventListener('mousemove', e => {
+    if (document.pointerLockElement !== dom) return;
+    euler.z -= e.movementX * 0.0022;
+    euler.x -= e.movementY * 0.0022;
+    euler.x = Math.max(-1.5, Math.min(1.5, euler.x));
+    cam.quaternion.setFromEuler(euler);
+  });
+
+  await reconcile(cam.position);
+  $('hud').hidden = false; $('keys').hidden = false; $('gate').remove();
+
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 0, 1);
+  viewer.start();
+
+  (function loop(){
+    requestAnimationFrame(loop);
+    const now = performance.now();
+    let dt = (now - last) / 1000; last = now;
+    dt = Math.min(dt, 0.1);
+
+    fpsAcc += 1/Math.max(dt,1e-4); fpsN++;
+    if (fpsN >= 20){ $('m-fps').textContent = (fpsAcc/fpsN).toFixed(0); fpsAcc=0; fpsN=0; }
+
+    const sp = (keys['ShiftLeft']||keys['ShiftRight'] ? 26 : 8) * dt;
+    cam.getWorldDirection(fwd);
+    right.crossVectors(fwd, UP).normalize();
+    let moved = false;
+    const go = (v, s) => { cam.position.addScaledVector(v, s); moved = true; };
+    if (keys['KeyW']||keys['ArrowUp'])    go(fwd,  sp);
+    if (keys['KeyS']||keys['ArrowDown'])  go(fwd, -sp);
+    if (keys['KeyD']||keys['ArrowRight']) go(right,  sp);
+    if (keys['KeyA']||keys['ArrowLeft'])  go(right, -sp);
+    if (keys['Space'])                    go(UP,  sp);
+    if (keys['KeyC'])                     go(UP, -sp);
+
+    sinceCheck += dt;
+    if (moved && sinceCheck > 0.5){ sinceCheck = 0; reconcile(cam.position); }
+    hud(cam);
+  })();
+}
+
+if (new URLSearchParams(location.search).has('autostart'))
+  addEventListener('load', () => setTimeout(() => $('go').click(), 50));
+
+$('go').addEventListener('click', () => {
+  $('go').disabled = true; $('go').textContent = 'Loading first section…';
+  start().catch(err => {
+    $('go').textContent = 'Failed to load';
+    showErr('start(): ' + (err && (err.stack || err.message) || err));
+    console.error(err);
+  });
+});
+</script>
+</body>
+</html>

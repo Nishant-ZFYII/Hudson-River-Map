@@ -1,0 +1,65 @@
+# The configuration that ships. Read by load_winner_args() in common.sh and
+# appended to R5 / R6a / R6b. Every flag here is a MEASURED win on held-out
+# views, paired per-view against a stated control. Set 2026-12-10 08:35 after
+# all 21 campaign arms.
+#
+# Base (N3, measured against bare S0):          +22.78%  t=+9.07
+#   --ssim_masked 1        masked D-SSIM                +11.42  t=+7.92
+#   --rasterize_mode antialiased   Mip-Splatting        +13.13  t=+8.11
+#   --max_aniso 50         anisotropy clamp   needles 6.84% -> 2.17%
+#
+# Increments (each measured against N3, not S0):
+#   --sh_degree 3     P1   RE-JUSTIFIED on HELD-OUT views (s37 showed the
+#                          original evidence came from a ~85%-training set).
+#                          Held-out, n=15: b2 coherence +0.00105 (t=+3.37),
+#                          b3 +0.00488 (t=+3.53), b4 +0.00610 (t=+4.62);
+#                          costs SSIM -0.00048 (t=-2.97) and LPIPS +0.00040
+#                          (t=+2.57). Coherence up ~1-1.5% relative against a
+#                          0.06% perceptual cost -- a real trade, kept because
+#                          the campaign's primary metric is coherence and the
+#                          gain is ~20x the cost. Original mixed-set note:
+#                          Kept because the coherence gain is 5-10x the losses
+#                          in relative terms, and because SH degree is the only
+#                          carrier of view-dependent appearance in the model --
+#                          and the deliverable is a moving camera, which the
+#                          still-frame eval structurally cannot score.
+#                          FIRST FLAG TO DROP if VRAM binds (6.86 -> 9.71 GiB).
+#   --depth_w 0.16    P4   coherence flat (t=+0.05) but PSNR t=+5.58, SSIM
+#                          t=+4.48, LPIPS t=-6.09. Clean photometric win at no
+#                          coherence cost. 0.08 was mis-set, not just untested.
+#   --export_opa 0.15 Q4   SHIPS FOR CONSISTENCY, NOT QUALITY. The +2.26%
+#                          (t=+6.38) is real but it is not a gain in the video:
+#                          _post.sh already rendered with --min_opa 0.15, so the
+#                          deliverable always dropped these gaussians while the
+#                          eval scored them. Q4 moves the EXPORT threshold to
+#                          match, so the metric finally describes what is
+#                          rendered. It also cuts 15.3% of the gaussians
+#                          (2,232,826 -> 1,891,766) that the renderer discarded
+#                          anyway. It did NOT reduce bloom (+0.9%), which
+#                          falsified the hypothesis behind it. See s28.
+#
+# DELIBERATELY ABSENT, each because it was measured and lost:
+#   --lr_decay          L1  -1.36  t=-1.83   no effect alone, and L2 shows it
+#                           adds nothing over antialiasing.
+#   --max_aniso 75      P2  +0.56  t=+2.89 BUT needles 2.17% -> 6.62%. A
+#                           coherence win packaged with the artifact N1-N4
+#                           existed to remove. Judgement over d%, on a measured
+#                           cost rather than a predicted one.
+#   --depth_w 0.04      P3  -1.48  t=-2.01
+#   --disc 0.3 / 1.0    Q1/Q2  -67.11 / -49.18. Silhouette culling at any
+#                           tested radius destroys supervision: the mask line
+#                           reads "-silhouette 35%", support 68% -> 33%.
+#   --support_dilate 5  Q3  -46.77  t=-6.59
+#   --app_grid 8        G1  -1.29  t=-2.30
+#   --outside_w         S1/S2  -3.77 / -1.31
+#
+# THE RIND / BLOOM RESULT (negative, and the most useful thing phase 3 found):
+#   Bloom sits at ~8.1% and NOTHING tested moves it down. Q4 left it at +0.9%,
+#   which per the pre-registration means bloom is made of OPAQUE gaussians in
+#   the wrong place, not faint ones. But the pre-registration also said Q1/Q2
+#   were then "the only remedies" -- and they made bloom +44.2% and +37.6%.
+#   Q3 made it +16.0%. Every lever that REDUCES supervision near the silhouette
+#   makes bloom WORSE, and S1/S2 show adding supervision outside the support
+#   costs coherence. The mask as configured sits at a local optimum and the
+#   rind defect is not reachable by any mechanism identified so far.
+--ssim_masked 1 --rasterize_mode antialiased --max_aniso 50 --sh_degree 3 --depth_w 0.32 --export_opa 0.15

@@ -1,0 +1,319 @@
+%% IEEEtran two-column. Compiles as-is on Overleaf (IEEEtran is preinstalled).
+%% Locally: needs texlive-publishers for IEEEtran.cls -- not installed on this
+%% machine, so this source has NOT been compiled here. See README.md.
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Switched Off, Not Tuned Wrong: An Audit-First Study of\\
+3D Gaussian Splatting on a 1.14\,km Outdoor Capture}
+
+\author{\IEEEauthorblockN{Author Name}
+\IEEEauthorblockA{\textit{Affiliation} \\
+\textit{Institution}\\
+City, Country \\
+email@domain}
+}
+
+\maketitle
+
+\begin{abstract}
+We report a controlled campaign of 30 training runs on a single 1.14\,km
+outdoor driving capture reconstructed with LiDAR-initialised 3D Gaussian
+Splatting. Two results are central. First, auditing for mechanisms that were
+present in the codebase but inert returned $+22.15\%$ in band-2 coherence on
+held-out views ($t=+3.93$), while 22 subsequent arms of parameter tuning
+returned $+0.001$ in band-1 coherence and $+0.18$\,dB---roughly a factor of
+twenty in return per unit of effort, in favour of asking what is switched off
+rather than what is mistuned. Second, we introduce \emph{band-coherence
+retention}, the ratio of held-out to training-view coherence within a
+difference-of-Gaussian frequency band, and show it is invariant across nine
+configurations spanning a 78\% change in spherical-harmonic capacity, a 32\%
+change in gaussian count, a $2.5\times$ change in the anisotropy bound and a
+$4\times$ change in the depth weight. Every lever we found changes how good the
+model is; none changes how much of that quality survives a viewpoint change. We
+use retention to falsify three successive explanations of our own, and report
+that increasing view density---the one intervention that should reduce the
+parallax fine detail must survive---loses under two independent controls.
+\end{abstract}
+
+\begin{IEEEkeywords}
+3D Gaussian Splatting, novel view synthesis, outdoor mapping, ablation study,
+generalisation, negative results
+\end{IEEEkeywords}
+
+\section{Introduction}
+Work on 3D Gaussian Splatting (3DGS) pipelines tends to proceed by tuning: a
+hyperparameter sweep, a loss re-weighting, a densification schedule. This paper
+reports what happened when a mature pipeline was instead \emph{audited}---when
+we asked, for each mechanism in the codebase, whether it was actually running.
+
+Eight mechanisms were found disabled. Three were worth more than every
+parameter we subsequently tuned, combined. Four were measured losses, which we
+report because a negative result closes a family of hypotheses permanently. One
+could not be tested at all, for a reason that is itself instructive.
+
+We also report a diagnostic---\emph{retention}---that distinguishes ``the model
+cannot represent this detail'' from ``the model cannot place this detail where
+a new viewpoint will find it.'' These are different problems with different
+remedies, and the second is what bounds this capture.
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item A quantified comparison of audit-driven versus tuning-driven improvement
+on the same pipeline, data and metric (Sec.~\ref{sec:audit}).
+\item Band-coherence retention, separating representation capacity from
+viewpoint generalisation (Sec.~\ref{sec:retention}).
+\item Evidence that retention is invariant to every model-side lever we varied,
+and that view density does not improve it even at matched epochs
+(Secs.~\ref{sec:retention},~\ref{sec:bounds}).
+\item A record of three self-falsified explanations and the measurements that
+killed them (Sec.~\ref{sec:falsified}).
+\end{enumerate}
+
+\section{Setup}
+\textbf{Capture.} A single continuous 1.14\,km route, 2{,}281 camera views at
+$1280\times720$, with a registered LiDAR point cloud initialising gaussian
+positions. No higher-resolution imagery of this route exists.
+
+\textbf{Training.} gsplat 1.5.3 with the default densification strategy,
+chunked at 60\,m cores with 15\,m overlap, 19 chunks. Chunk boundaries are
+defined by arc length along the camera path; each chunk exports only its core.
+
+\textbf{Evaluation.} 285 views held out by spatial arc-length interval. We
+stress this because a per-view random split leaks across adjacent frames of a
+continuous drive.
+
+\textbf{Primary metric.} Band coherence
+\begin{equation}
+\mathrm{coh} = \rho^{2}\,\frac{\mathrm{var}(\text{render})}{\mathrm{var}(\text{photo})}
+\end{equation}
+over difference-of-Gaussian bands at 1--2, 2--4, 4--8 and 8--16\,px. PSNR is
+near-blind to sharpness at this scale, and a raw power ratio cannot distinguish
+real texture from needle-shaped artifacts. Our best configuration carries
+\emph{less} fine-scale energy than the baseline while scoring 22.78\% better,
+because the baseline's surplus energy was needles.
+
+\textbf{Statistics.} Every comparison is paired per view; between-view variance
+swamps these effects. We read effect sizes alongside $t$, having once obtained
+$|t|$ between 4 and 10 on differences in the fourth decimal place because the
+comparison was nearly deterministic. Predictions were pre-registered before
+each of two four-arm blocks.
+
+\section{The audit}\label{sec:audit}
+
+\subsection{What was switched off}
+\begin{table}[t]
+\caption{Mechanisms present but inert, and the outcome of enabling each.}
+\label{tab:audit}
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Mechanism} & \textbf{Outcome} \\
+\midrule
+Masked D-SSIM & $+11.42\%$ ($t{=}{+}7.92$) \\
+Mip-Splatting antialiasing & $+13.13\%$ ($t{=}{+}8.11$) \\
+Anisotropy clamp (50:1) & needles $6.84\% \to 2.17\%$ \\
+Opacity reset & fixed; \textbf{hurts} \\
+Gaussian splitting & 138k splits; \textbf{no change} \\
+Silhouette culling & \textbf{catastrophic} ($-67\%$) \\
+Position LR decay & no effect \\
+3D gaussian evaluation & \textbf{untestable} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:audit} lists them. The three wins are additive, which we
+predicted before measuring and which held: 22.93 predicted, 22.78 observed.
+
+The splitting entry is the subtlest. The framework splits a gaussian only when
+its largest axis exceeds $\texttt{grow\_scale3d}\times\texttt{scene\_scale}$.
+With a ${\sim}45$\,m scene scale that demands 0.45\,m, while our own scale clamp
+held every axis to 0.07\,m. \emph{Splitting was impossible by construction},
+which is why every refinement had logged $n_{\text{split}}=0$ for the project's
+entire life and densification had been clone-only. Fixing it produced 138{,}000
+splits and no measurable change---a negative result obtainable only by first
+noticing the mechanism was dead.
+
+\subsection{What the audit did not cover, and should have}
+The largest single perceptual effect in the project was not in the training
+loop. The renderer took one sample per output pixel; supersampling at
+$2\times$ gave b1 $+11.50\%$ and LPIPS $-2.83\%$, the largest LPIPS effect
+measured anywhere.
+
+Three further findings sat in the same blind spot: the evaluation scored
+gaussians the video never rendered (15.3\% population mismatch); the encoder
+discarded 3.3\% of high-frequency energy; and the backdrop---covering 40--55\%
+of every frame, since no gaussian is placed in sky or water---was two
+hand-picked colours, measured against the photographs as wrong by $74/255$,
+constant over 1.14\,km.
+
+The lesson is uncomfortable: the audit's scope was the loss function and the
+densification strategy, and for weeks that scope was invisible \emph{because
+everything inside it was being examined so carefully}.
+
+\subsection{Tuning, for comparison}
+After the audit, 22 arms swept the remaining parameters. Net result: b1
+$+0.001$ and PSNR $+0.18$\,dB.
+
+Two parameters had been constant for the project's entire life, with identical
+provenance. The depth weight was two doublings below optimum
+($0.08 \to 0.32$); the clone-gradient threshold, hardcoded inside the strategy
+constructor and not exposed as a flag, was \emph{exactly right}---lowering it
+degraded memory, time, PSNR, SSIM, LPIPS, coherence and needle fraction
+simultaneously and monotonically. ``It has always been this value'' carried no
+information in either direction.
+
+\section{Retention}\label{sec:retention}
+Report a single coherence number and a model that memorises its training views
+is indistinguishable from one that generalises. We therefore evaluate on both
+splits and report
+\begin{equation}
+\mathrm{retention}(b) = \frac{\mathrm{coh}_{\text{held-out}}(b)}{\mathrm{coh}_{\text{train}}(b)}
+\end{equation}
+
+\begin{table}[t]
+\caption{Retention by band, full-map run at 30{,}000 iterations.}
+\label{tab:retention}
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Band} & \textbf{Train} & \textbf{Held-out} & \textbf{Retention} \\
+\midrule
+1--2\,px   & 0.1149 & 0.0127 & \textbf{11.0\%} \\
+2--4\,px   & 0.3001 & 0.1177 & \textbf{39.2\%} \\
+4--8\,px   & 0.5461 & 0.3904 & 71.5\% \\
+8--16\,px  & 0.6568 & 0.5735 & 87.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:retention} shows coarse structure transferring almost
+completely and fine structure almost not at all. On training views at
+1--2\,px the model reaches roughly three times what warping a real photograph
+into the held-out pose achieves. The representation is not the problem:
+\emph{gaussians can represent 1--2\,px detail; they cannot place it so that it
+survives a half-metre camera move.}
+
+Across nine configurations spanning a 78\% change in SH capacity, a 32\% change
+in gaussian count, a $2.5\times$ change in the anisotropy bound and a $4\times$
+change in the depth weight, 1--2\,px retention was 0.048--0.050 in every one.
+Retention also falls steeply with distance from the nearest training view:
+0.0709 at 0.50\,m against 0.0323 at 0.75\,m.
+
+\section{What bounds the result}\label{sec:bounds}
+Representation capacity is closed four ways: seeding at the cloud's 1.29\,cm
+limit; splitting (138k splits, no change); and two clone-threshold reductions
+giving $+32\%$ and $+118\%$ gaussians, both worse on every metric. Capture
+resolution is real but not binding. Global camera misalignment measures
+0.04--0.075\,px. Gaussians sit 5.75\,mm from the LiDAR surface in \emph{every}
+configuration.
+
+View density deserves isolation because it was our leading hypothesis and we
+tested it twice. Doubling view density halves the parallax fine detail must
+survive, so on any account where retention is viewpoint-limited it should be
+the most effective intervention available. At fixed compute it loses on every
+band ($t$ from $-3.4$ to $-5.2$, LPIPS $t=+23.8$), with the cause identified as
+$30.3 \to 15.8$ gradient steps per view rather than the merge itself. Repeating
+at matched epochs removes that confound. \emph{It still loses}
+($b2\ t={-}2.42$, $b3\ t={-}3.85$, $b4\ t={-}4.32$, LPIPS $t={+}9.24$).
+
+Compute is the one lever still returning: $+12.93\%$ per doubling on the
+shipped configuration, still rising at the end of the measured range.
+
+\section{Three explanations we falsified}\label{sec:falsified}
+\begin{enumerate}
+\item \emph{A global camera misalignment explains the fine-band deficit.}
+Measured at 0.04--0.075\,px by phase correlation. Too small by an order of
+magnitude.
+\item \emph{Gaussians drift off the LiDAR surface.} Measured at 5.75\,mm
+median, identical in every configuration, and unmoved by an $8\times$ change in
+the parameter that supposedly controls it---which also falsified our stated
+account of what that parameter does.
+\item \emph{Appearance is fitted per view.} Predicts retention sensitive to SH
+capacity. A 78\% capacity change moved retention by less than 0.002.
+\end{enumerate}
+Each was plausible, each was stated before measurement, and each was killed by
+a measurement taking under an hour.
+
+\section{Threats to validity}
+\textbf{Single scene.} Every number is one capture, one route, one rig. We
+claim the method and the diagnostic transfer, not the magnitudes.
+
+\textbf{Evaluation-set composition bit us twice.} An early headline comparing a
+probe number to an evaluation number was withdrawn. A later claim of exceeding
+a photographic-warp ceiling at every band compared our mixed-set score against
+the warp's split-agnostic one; re-measured on identical held-out views we are
+at $0.15\times$ at 1--2\,px and $0.47\times$ at 2--4\,px, above the warp only at
+4--8\,px ($1.21\times$) and 8--16\,px ($1.52\times$).
+
+\textbf{Four comparison runs are invalid for generalisation.} While preparing
+this paper we found four of five full-map runs had been launched without the
+train/test split flag and had trained on the 285 views their ``held-out''
+evaluation then scored. The signature was retention \emph{above} 1.0 on every
+band of every one---held-out scoring better than training, which no real split
+produces. Their training-view numbers stand; their generalisation numbers do
+not, and no claim here rests on them.
+
+\textbf{Absolute photometric scores are low} (held-out PSNR 18.35, SSIM 0.252,
+LPIPS 0.523) relative to indoor or object-centric benchmarks. A 1.14\,km
+outdoor drive-by with sky and water across half of every frame is not
+comparable to those settings; we report the numbers rather than a flattering
+subset.
+
+\textbf{The compute result is an extrapolation.} Acting on it, we selected
+60{,}000 iterations and exhausted a 31.4\,GiB card, because the densification
+\emph{window} in this framework scales with iteration count---so doubling
+iterations also doubles the model. The curve we extrapolated was partly a
+capacity curve. We note it as a trap for anyone reading a saturation curve off
+a framework they did not write.
+
+\section{Recommendations}
+\begin{enumerate}
+\item Before tuning, audit for inert mechanisms. Log the count of every
+operation that is supposed to be happening; $n_{\text{split}}=0$ was visible
+for the project's entire life and nobody read it.
+\item Extend the audit past the optimiser: renderer, evaluator, encoder,
+backdrop.
+\item Evaluate on both splits and report the ratio.
+\item Pair every comparison per view; read effect sizes beside $t$.
+\item Treat a result that is too good as a bug report.
+\end{enumerate}
+
+\section{Conclusion}
+On this capture, a 3DGS pipeline was improved far more by switching on
+machinery already present and inert than by tuning machinery that was running.
+Beyond that point the model-side levers are exhausted: nine configurations
+spanning every parameter we could vary produce the same retention curve, and
+the one data-side intervention that should have helped loses twice under two
+different controls. What remains is compute, and a representation question
+tuning cannot reach: the deficit at 1--2\,px is not that gaussians cannot
+represent fine detail, but that they cannot place it so it survives half a
+metre of camera motion.
+
+\section*{Acknowledgment}
+Deliverable: 19 chunks over 1{,}142\,m, 56{,}368{,}764 gaussians, 67\,h\,03\,m
+on a single GPU.
+
+\begin{thebibliography}{00}
+\bibitem{kerbl2023} B. Kerbl, G. Kopanas, T. Leimk\"uhler, and G. Drettakis,
+``3D Gaussian splatting for real-time radiance field rendering,''
+\emph{ACM Trans. Graph.}, vol. 42, no. 4, 2023.
+\bibitem{yu2024mip} Z. Yu, A. Chen, B. Huang, T. Sattler, and A. Geiger,
+``Mip-Splatting: Alias-free 3D Gaussian splatting,'' in \emph{Proc. IEEE/CVF
+CVPR}, 2024.
+\bibitem{gsplat} V. Ye \emph{et al.}, ``gsplat: An open-source library for
+Gaussian splatting,'' \emph{arXiv:2409.06765}, 2024.
+\bibitem{zhang2018} R. Zhang, P. Isola, A. A. Efros, E. Shechtman, and O. Wang,
+``The unreasonable effectiveness of deep features as a perceptual metric,'' in
+\emph{Proc. IEEE/CVF CVPR}, 2018.
+\end{thebibliography}
+
+\end{document}

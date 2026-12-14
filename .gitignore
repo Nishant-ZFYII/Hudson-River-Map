@@ -1,0 +1,11 @@
+# models, renders and environments are not in git
+splat_R*/
+splatenv/
+*.ply
+*.npz
+*.mp4
+*.pt
+runs/
+tb/
+__pycache__/
+*.pyc
