@@ -1,0 +1,22 @@
+{
+ "note": "octree.bin split for GitHub's 100 MiB file limit; the viewer stitches byte ranges across parts",
+ "octree": {
+  "size": 475793410,
+  "chunk": 100663296,
+  "files": [
+   "octree.bin.0",
+   "octree.bin.1",
+   "octree.bin.2",
+   "octree.bin.3",
+   "octree.bin.4"
+  ],
+  "sha256": "65906c1b70442c1a5fb0d4901073a5c2a176b0b8f4e2a87017884fa16b3371a2"
+ },
+ "hierarchy": {
+  "size": 590722,
+  "chunk": 590722,
+  "files": [
+   "hierarchy.bin"
+  ]
+ }
+}

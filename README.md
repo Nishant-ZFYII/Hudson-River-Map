@@ -25,13 +25,25 @@ point budget, EDL shading, adaptive sizing and point shape are on the panel.
 
 ## How it is hosted
 
-The point cloud is a Potree 2.0 octree of 454 MB. GitHub caps a single file at 100 MB,
-so the octree lives in a Hugging Face dataset,
-[`NishantPushparaju/hudson-esplanade-pointcloud`](https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud),
-and streams from there. Hugging Face allows the cross-origin byte-range reads Potree
-uses. This repository holds only the viewer (about 54 MB). When the page is opened
-from disk instead of `github.io`, it loads `pointclouds/run2_clean3/` locally;
-`?remote` forces the Hugging Face copy.
+The point cloud is a Potree 2.0 octree of 454 MB. GitHub refuses files over 100 MiB,
+so `pointclouds/run2_clean3/` holds it as five parts of at most 96 MiB
+(`octree.bin.0` … `octree.bin.4`, described by `parts.json`). The viewer stitches
+byte ranges back together across the parts. The bytes are identical to the original
+octree (checked by SHA-256), so nothing is decimated.
+
+Every piece the viewer reads comes from this site first. If GitHub fails, the viewer
+switches automatically to a copy in the Hugging Face dataset
+[`NishantPushparaju/hudson-esplanade-pointcloud`](https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud).
+It asks Hugging Face once for a direct CDN link, renewed before its one-hour expiry,
+and reads the pieces from the CDN. That matters: Hugging Face allows an anonymous
+visitor 3,000 requests per 5 minutes, and Potree reads the cloud as thousands of
+small pieces (about 1,600 just to open it), so a direct-from-Hugging-Face viewer
+was cut off within seconds of walking. Through the CDN link a visit costs about six
+Hugging Face requests (measured: 751 CDN reads moved the count by 7).
+
+Failed pieces are retried rather than drawn as holes, and a source that keeps failing
+rests while the other serves. The panel's **served by** line shows which source is in
+use. `?source=site` or `?source=hf` pins one source, for testing.
 
 ## Run it locally
 

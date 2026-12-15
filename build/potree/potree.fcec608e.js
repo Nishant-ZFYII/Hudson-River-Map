@@ -66307,6 +66307,22 @@ void main() {
 
 	// let loadedNodes = new Set();
 
+	// HUDSON PATCH: validated byte-range read. Throws unless exactly the
+	// requested bytes arrive, so NodeLoader's catch retries instead of
+	// decoding an error page.
+	async function potreeRange(url, first, last){
+		if (typeof window !== 'undefined' && window.potreeFetchRange) {
+			return window.potreeFetchRange(url, first, last);
+		}
+		const a = Number(first), z = Number(last);
+		const r = await fetch(url, { headers: { 'Range': `bytes=${a}-${z}` } });
+		if (r.status !== 206 && r.status !== 200) throw new Error(`HTTP ${r.status} for ${url}`);
+		let buf = await r.arrayBuffer();
+		if (r.status === 200) buf = buf.slice(a, z + 1);
+		if (buf.byteLength !== z - a + 1) throw new Error(`expected ${z - a + 1} bytes, got ${buf.byteLength}`);
+		return buf;
+	}
+
 	class NodeLoader{
 
 		constructor(url){
@@ -66348,13 +66364,10 @@ void main() {
 					buffer = new ArrayBuffer(0);
 					console.warn(`loaded node with 0 bytes: ${node.name}`);
 				}else {
-					let response = await fetch(urlOctree, {
-						headers: {
-							'Range': `bytes=${first}-${last}`,
-						},
-					});
-
-					buffer = await response.arrayBuffer();
+					// HUDSON PATCH: one validated range reader (the page may supply a
+					// multi-source one as window.potreeFetchRange). Upstream handed any
+					// response body -- including a 429 error page -- to the decoder.
+					buffer = await potreeRange(urlOctree, first, last);
 				}
 
 				let workerPath;
@@ -66551,15 +66564,7 @@ void main() {
 			let first = hierarchyByteOffset;
 			let last = first + hierarchyByteSize - 1n;
 
-			let response = await fetch(hierarchyPath, {
-				headers: {
-					'Range': `bytes=${first}-${last}`,
-				},
-			});
-
-
-
-			let buffer = await response.arrayBuffer();
+			let buffer = await potreeRange(hierarchyPath, first, last);   // HUDSON PATCH
 
 			this.parseHierarchy(node, buffer);
 
