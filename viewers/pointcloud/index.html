@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hudson Esplanade — True Colour</title>
+<link rel="stylesheet" href="build/potree/potree.css">
+<link rel="stylesheet" href="libs/jquery-ui/jquery-ui.min.css">
+<link rel="stylesheet" href="libs/openlayers3/ol.css">
+<link rel="stylesheet" href="libs/spectrum/spectrum.css">
+<link rel="stylesheet" href="libs/jstree/themes/mixed/style.css">
+<style>
+  html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden}
+  #potree_render_area{position:absolute;inset:0}
+  #hud{position:absolute;top:12px;left:12px;z-index:50;
+       font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#dfe4ea;
+       background:rgba(14,17,21,.86);border:1px solid #2a313b;border-radius:8px;
+       padding:12px 14px;backdrop-filter:blur(6px);width:264px}
+  #hud h1{margin:0 0 9px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#8fb8ff}
+  #hud .r{display:flex;justify-content:space-between;gap:12px;margin:2px 0}
+  #hud .k{color:#8c96a3}
+  #hud label{display:block;margin:10px 0 2px;color:#8c96a3}
+  #hud input[type=range]{width:100%}
+  #hud .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+  #hud button{background:#1b2129;border:1px solid #38414e;color:#dfe4ea;border-radius:5px;
+              padding:5px 8px;font:11.5px ui-monospace,monospace;cursor:pointer}
+  #hud button:hover{border-color:#5a93ff;color:#fff}
+  #hud hr{border:0;border-top:1px solid #262d36;margin:11px 0 3px}
+  #load{position:absolute;inset:0;display:grid;place-items:center;z-index:99;
+        background:#0b0d10;color:#8fb8ff;font:14px ui-monospace,monospace}
+</style>
+</head>
+<body>
+<div id="potree_render_area"></div>
+<div id="load">loading octree…</div>
+<div id="hud">
+  <h1>Hudson Esplanade</h1>
+  <div class="r"><span class="k">points</span><span id="npts">…</span></div>
+  <div class="r"><span class="k">source</span><span id="csrc">…</span></div>
+  <div class="r"><span class="k">extent</span><span id="cext">…</span></div>
+
+  <hr>
+  <label>walk the esplanade (1.1 km)</label>
+  <div class="row">
+    <button data-wp="0">south</button>
+    <button data-wp="1">·</button>
+    <button data-wp="2">mid</button>
+    <button data-wp="3">·</button>
+    <button data-wp="4">north</button>
+  </div>
+  <div class="row">
+    <button id="over">overview</button>
+    <button id="cloud">cloud: clean3</button>
+    <button id="nav">nav: rail</button>
+  </div>
+  <div id="navhelp" style="margin-top:6px;font-size:11px;line-height:1.6;opacity:.75">
+    <b>W A S D</b> / <b>arrows</b> move &middot; <b>drag</b> look<br><b>PgUp / PgDn</b> up &amp; down &middot; <b>scroll</b> speed
+  </div>
+
+  <hr>
+  <label>point size <span id="psv">0.3</span></label>
+  <input id="ps" type="range" min="0.3" max="5" step="0.1" value="0.3">
+  <label>point budget <span id="pbv">60 M</span></label>
+  <input id="pb" type="range" min="1" max="60" step="1" value="60">
+  <div class="row">
+    <button id="edl">EDL: on</button>
+    <button id="mode">size: adaptive</button>
+    <button id="shape">shape: paraboloid</button>
+  </div>
+</div>
+
+<script src="libs/jquery/jquery-3.1.1.min.js"></script>
+<script src="libs/spectrum/spectrum.js"></script>
+<script src="libs/jquery-ui/jquery-ui.min.js"></script>
+<script src="libs/other/BinaryHeap.js"></script>
+<script src="libs/tween/tween.min.js"></script>
+<script src="libs/d3/d3.js"></script>
+<script src="libs/proj4/proj4.js"></script>
+<script src="libs/openlayers3/ol.js"></script>
+<script src="libs/i18next/i18next.js"></script>
+<script src="libs/jstree/jstree.js"></script>
+<script src="libs/three.js/build/three.js"></script>
+<script src="build/potree/potree.820ea479.js"></script>
+<script src="libs/plasio/js/laslaz.js"></script>
+<script>
+// NOTE: never declare a top-level `const $` here -- it shadows window.$ for
+// every script on the page and Potree's viewer.js then hits it in the TDZ.
+const el = id => document.getElementById(id);
+
+// Where the octree lives. On GitHub Pages it cannot be in the repo -- the
+// octree is 454 MB and GitHub caps a file at 100 MB -- so it streams from a
+// Hugging Face dataset (CORS and byte ranges both verified). From disk, the
+// local copy. ?remote forces the Hugging Face copy for testing before a push.
+const CLOUD_BASE = (location.hostname.endsWith("github.io") || new URLSearchParams(location.search).has("remote"))
+  ? "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/metadata.json"
+  : "pointclouds/run2_clean3/metadata.json";
+const viewer = new Potree.Viewer(el("potree_render_area"));
+viewer.setEDLEnabled(true);
+viewer.setEDLRadius(1.0);
+viewer.setEDLStrength(1.0);
+viewer.setFOV(60);
+viewer.setBackground("gradient");
+
+// PotreeConverter forces a CUBIC bounding box, whose centre for this ribbon of
+// data sits ~715 m away in empty sky. fitToScreen() aims there, which is why
+// zoom appears to stall. These waypoints are measured from the actual points.
+const WP = [
+  {p:[-145.2,-1035.7,1.9], l:[-140.0,-980.0,1.4]},
+  {p:[-113.3, -782.7,1.9], l:[-105.0,-730.0,1.4]},
+  {p:[ -63.1, -529.8,1.9], l:[ -55.0,-478.0,1.4]},
+  {p:[ -26.3, -276.9,1.9], l:[ -20.0,-225.0,1.4]},
+  {p:[  -1.4,  -23.9,1.9], l:[   2.0,  10.0,1.4]},
+];
+const CENTROID = [-75.0,-582.7,2.1];
+
+function goto(i){
+  const w = WP[i];
+  viewer.scene.view.position.set(...w.p);
+  viewer.scene.view.lookAt(new THREE.Vector3(...w.l));
+}
+function overview(){
+  viewer.scene.view.position.set(CENTROID[0]+260, CENTROID[1]-430, 340);
+  viewer.scene.view.lookAt(new THREE.Vector3(...CENTROID));
+}
+
+viewer.setPointBudget(+el("pb").value * 1e6);   // keep in step with the slider
+let PC = null;
+Potree.loadPointCloud(CLOUD_BASE, "hudson", e => {
+  PC = e.pointcloud;
+  const m = PC.material;
+  const attrs = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
+                  && PC.pcoGeometry.pointAttributes.attributes) || []).map(a => a.name);
+  console.log("point attributes:", attrs);
+  m.activeAttributeName = attrs.includes("rgba") ? "rgba"
+                        : attrs.includes("rgb")  ? "rgb" : "elevation";
+  console.log("using attribute:", m.activeAttributeName);
+  m.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+  m.size  = +el("ps").value;
+  m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
+  viewer.scene.addPointCloud(PC);
+  stats(PC, CLOUD_BASE);
+  goto(0);                      // start inside the data, not at the cube centre
+  el("load").remove();
+});
+
+function stats(pc, url){
+  // Read the real numbers from metadata.json. pcoGeometry.numPoints is
+  // undefined for octree-2.0 clouds, and its boundingBox is the padded CUBE
+  // (1093 m a side), not the data -- which is why this panel said
+  // "? points / 1093 x 1093 m".
+  el("csrc").textContent = url.split("/").slice(-2)[0];   // folder holding metadata.json, local or remote
+  fetch(url).then(r => r.json()).then(m => {
+    el("npts").textContent = (m.points / 1e6).toFixed(1) + " M";
+    // metadata has no tightBoundingBox; the real extent lives on the
+    // position attribute. boundingBox is the padded cube (1093^3).
+    const pa = (m.attributes || []).find(a => a.name === "position");
+    const bb = pa ? {min: pa.min, max: pa.max} : m.boundingBox;
+    el("cext").textContent = Math.round(bb.max[0] - bb.min[0]) + " x "
+                           + Math.round(bb.max[1] - bb.min[1]) + " x "
+                           + Math.round(bb.max[2] - bb.min[2]) + " m";
+    console.log("LOADED", url, m.points, "pts;  clouds in scene:",
+                viewer.scene.pointclouds.length);
+  }).catch(e => console.warn("metadata read failed", e));
+}
+
+function dropCloud(pc){
+  // Potree renders and streams from viewer.scene.pointclouds. Removing the
+  // object from scenePointCloud alone leaves it in that array, so the old
+  // cloud keeps loading nodes and keeps drawing on top of the new one.
+  const arr = viewer.scene.pointclouds;
+  const i = arr.indexOf(pc);
+  if (i >= 0) arr.splice(i, 1);
+  viewer.scene.scenePointCloud.remove(pc);
+  if (pc.pcoGeometry && pc.pcoGeometry.root) pc.pcoGeometry.root.dispose && pc.pcoGeometry.root.dispose();
+  pc.visible = false;
+}
+
+let whichCloud = 0;
+const CLOUDS = [["clean3 (best+votes)", CLOUD_BASE]];
+el("cloud").onclick = () => {
+  whichCloud = (whichCloud + 1) % CLOUDS.length;
+  const [name, url] = CLOUDS[whichCloud];
+  el("cloud").textContent = "cloud: " + name;
+  if (PC) dropCloud(PC);
+  Potree.loadPointCloud(url, name, e => {
+    PC = e.pointcloud;
+    const m = PC.material;
+    const at = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
+                 && PC.pcoGeometry.pointAttributes.attributes) || []).map(a => a.name);
+    if (at.includes("rgba") || at.includes("rgb")) {
+      m.activeAttributeName = at.includes("rgba") ? "rgba" : "rgb";
+    } else {
+      // intensity map: no RGB, so shade reflectivity with a rainbow ramp,
+      // which is what the mobile-mapping scans you have seen are showing.
+      m.activeAttributeName = "intensity";
+      m.gradient = Potree.Gradients.RAINBOW;
+      m.intensityRange = [0, 65535];
+    }
+    m.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
+    m.size = +el("ps").value;
+    m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
+    viewer.scene.addPointCloud(PC);
+    stats(PC, url);
+  });
+};
+
+document.querySelectorAll("[data-wp]").forEach(b =>
+  b.onclick = () => goto(+b.dataset.wp));
+el("over").onclick = overview;
+
+
+// ---------------------------------------------------------------- rail mode
+// Free first-person flight is the wrong control scheme for a 1.1 km ribbon of
+// data: any downward tilt walks you through the ground, and there is nothing
+// to see off the path because nothing off the path was captured. So the
+// default is a RAIL -- the camera rides the trajectory the vehicle actually
+// drove, resampled to one point per metre from splat2/cameras.json, the same
+// track splat_fly.py follows when it renders the video.
+let RAIL = null, railS = 84 /* after the U-turn, where the long straight begins */, railYaw = 0, railPitch = 0, railEye = 0, railOn = false;
+const RAILSPD = 14;     // metres/sec held
+const TURNSPD = 1.5;    // radians/sec held
+const keysDown = Object.create(null);
+
+fetch("path.json").then(r => r.json()).then(d => {
+  RAIL = d;
+  el("railinfo") && (el("railinfo").textContent = d.n + " points · " + Math.round(d.length) + " m");
+}).catch(e => console.warn("path.json unavailable, rail disabled:", e.message));
+
+addEventListener("keydown", e => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  keysDown[e.code] = true;
+  if (railOn && ["KeyW","KeyS","KeyA","KeyD","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown"].includes(e.code)) e.preventDefault();
+});
+addEventListener("keyup", e => { keysDown[e.code] = false; });
+
+function railPos(sMetres){
+  const n = RAIL.n, f = Math.max(0, Math.min(n - 1.001, sMetres / RAIL.step));
+  const i = Math.floor(f), t = f - i, a = RAIL.pos[i], b = RAIL.pos[Math.min(i + 1, n - 1)];
+  let ya = RAIL.yaw[i], yb = RAIL.yaw[Math.min(i + 1, n - 1)];
+  let dy = yb - ya; while (dy >  Math.PI) dy -= 2*Math.PI; while (dy < -Math.PI) dy += 2*Math.PI;
+  return { x: a[0]+(b[0]-a[0])*t, y: a[1]+(b[1]-a[1])*t, z: a[2]+(b[2]-a[2])*t, yaw: ya + dy*t };
+}
+
+let railLast = performance.now();
+function railStep(){
+  requestAnimationFrame(railStep);
+  if (!railOn || !RAIL) { railLast = performance.now(); return; }
+  const now = performance.now();
+  const dt = Math.min((now - railLast) / 1000, 0.1); railLast = now;
+  const ctrl = keysDown.ControlLeft || keysDown.ControlRight;
+
+  if (!ctrl){
+    if (keysDown.KeyW || keysDown.ArrowUp)    railS += RAILSPD * dt;
+    if (keysDown.KeyS || keysDown.ArrowDown)  railS -= RAILSPD * dt;
+    if (keysDown.KeyA || keysDown.ArrowLeft)  railYaw += TURNSPD * dt;
+    if (keysDown.KeyD || keysDown.ArrowRight) railYaw -= TURNSPD * dt;
+  } else {
+    // Ctrl + left/right: pivot on the spot, clockwise / anticlockwise.
+    if (keysDown.ArrowRight || keysDown.KeyD) railYaw -= TURNSPD * 1.6 * dt;
+    if (keysDown.ArrowLeft  || keysDown.KeyA) railYaw += TURNSPD * 1.6 * dt;
+  }
+  if (keysDown.PageUp)   railEye += 3 * dt;
+  if (keysDown.PageDown) railEye -= 3 * dt;
+  railEye = Math.max(-1.0, Math.min(40, railEye));
+  railS   = Math.max(0, Math.min(RAIL.length, railS));
+  railPitch = Math.max(-1.2, Math.min(1.2, railPitch));
+
+  const p = railPos(railS);
+  const yaw = p.yaw + railYaw, cp = Math.cos(railPitch);
+  const v = viewer.scene.view;
+  v.position.set(p.x, p.y, p.z + railEye);
+  v.lookAt(new THREE.Vector3(
+    p.x + Math.cos(yaw) * 10 * cp,
+    p.y + Math.sin(yaw) * 10 * cp,
+    p.z + railEye + Math.sin(railPitch) * 10));
+
+  const ri = el("railpos");
+  if (ri) ri.textContent = Math.round(railS) + " m of " + Math.round(RAIL.length);
+}
+requestAnimationFrame(railStep);
+
+// drag to look, only in rail mode
+(function(){
+  const dom = viewer.renderer.domElement;
+  let dragging = false, lx = 0, ly = 0;
+  dom.addEventListener("mousedown", e => { if (railOn && e.button === 0){ dragging = true; lx = e.clientX; ly = e.clientY; } });
+  addEventListener("mouseup", () => dragging = false);
+  addEventListener("mousemove", e => {
+    if (!dragging || !railOn) return;
+    railYaw   -= (e.clientX - lx) * 0.004;
+    railPitch -= (e.clientY - ly) * 0.004;
+    lx = e.clientX; ly = e.clientY;
+  });
+})();
+
+let navMode = 0;
+const NAVS = [["rail",  null],
+              ["walk",  () => viewer.fpControls],
+              ["orbit", () => viewer.orbitControls],
+              ["earth", () => viewer.earthControls]];
+const NAVHELP = {
+  rail:  "<b>W S</b> / <b>&uarr; &darr;</b> along the driven path<br><b>A D</b> / <b>&larr; &rarr;</b> turn &middot; <b>Ctrl + &larr; &rarr;</b> pivot in place<br><b>drag</b> look &middot; <b>PgUp / PgDn</b> rise &amp; drop<br><span id=\"railpos\">0 m</span> &middot; <span id=\"railinfo\">loading path</span>",
+  walk:  "<b>W A S D</b> / <b>arrows</b> walk &middot; <b>drag</b> look<br><b>PgUp / PgDn</b> rise &amp; drop &middot; <b>scroll</b> speed<br>lost? press <b>south</b> or <b>mid</b> to return",
+  orbit: "<b>drag</b> orbit &middot; <b>right-drag</b> pan &middot; <b>scroll</b> zoom",
+  earth: "<b>drag</b> pan the ground &middot; <b>scroll</b> zoom"
+};
+function applyNav(){
+  const [name, get] = NAVS[navMode];
+  railOn = (name === "rail");
+  // In rail mode Potree's own controls must not also move the camera, or the
+  // two fight each other every frame. Neutralise its keys and rotation and
+  // drive position/orientation ourselves.
+  const c = get ? get() : viewer.fpControls;
+  if (c) viewer.setControls(c);
+  if (viewer.fpControls){
+    viewer.fpControls.keys = railOn
+      ? {FORWARD:[],BACKWARD:[],LEFT:[],RIGHT:[],UP:[],DOWN:[]}
+      : {FORWARD:[87,38],BACKWARD:[83,40],LEFT:[65,37],RIGHT:[68,39],UP:[82,33],DOWN:[70,34]};
+    viewer.fpControls.rotationSpeed = railOn ? 0 : 200;
+  }
+  // Walking, not flying. Potree's FirstPersonControls sends you along the view
+  // direction, so any downward tilt drives the camera into the ground.
+  // lockElevation zeroes the z component of that direction, keeping forward
+  // and back horizontal at eye height; PgUp / PgDn remain the only way up.
+  if (viewer.fpControls) viewer.fpControls.lockElevation = (name === "walk");
+  viewer.setMoveSpeed(name === "walk" ? 3 : 8);
+  el("nav").textContent = "nav: " + name;
+  const h = el("navhelp"); if (h) h.innerHTML = NAVHELP[name] || "";
+}
+el("nav").onclick = () => { navMode = (navMode + 1) % NAVS.length; applyNav(); };
+applyNav();               // start in walk, not orbit
+
+el("ps").oninput = e => { const v=+e.target.value; el("psv").textContent=v.toFixed(1); if(PC) PC.material.size=v; };
+el("pb").oninput = e => { const v=+e.target.value; el("pbv").textContent=v+" M"; viewer.setPointBudget(v*1e6); };
+let edlOn = true;
+el("edl").onclick = () => { edlOn=!edlOn; viewer.setEDLEnabled(edlOn); el("edl").textContent="EDL: "+(edlOn?"on":"off"); };
+let adaptive = true;
+el("mode").onclick = () => {
+  adaptive = !adaptive;
+  if (PC) PC.material.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
+  el("mode").textContent = "size: " + (adaptive ? "adaptive" : "fixed");
+};
+</script>
+</body>
+</html>

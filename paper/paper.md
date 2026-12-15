@@ -308,6 +308,59 @@ reading a saturation curve off a framework they did not write.
 
 ---
 
+## 8a. Delivering the model to a browser
+
+The trained model (19 sections, 56,368,764 gaussians, 1,142 m) is published as an
+interactive walkthrough using the Spark WebGL renderer, streaming sections along the
+capture trajectory. Four effects each made the browser render visibly worse than the
+offline renderer that produced the project video. Each was isolated by **reproducing the
+browser's defect inside the offline renderer at an identical pose**, so no attribution
+rests on reasoning about an opaque renderer.
+
+**Float16 centres at a georeferenced offset.** Long dark bands fanned across the ground.
+Ten hypotheses were excluded by direct test — spherical harmonics, a 6:1 anisotropy clamp,
+level of detail, near plane, supersampling, and a float32 `.ply`. The cause: Spark stores
+splat centres as float16, and this scene sits ~1,040 m from the origin, where float16
+resolves only 1.0 m in y and 0.125 m in x. Every gaussian snapped onto a 1 m plane, and
+with the route heading 163° those planes lie along the line of sight. Rounding gsplat's
+centres to float16 reproduced the bands exactly. Storing each section relative to its own
+origin (max local extent 40.1 m, step ≤ 3.1 cm) removed them. The float32 file could not
+help because the renderer repacks every format into the same float16 layout.
+
+**Spherical harmonics carry the fine detail.** The browser measured 71% of the offline
+renderer's sharpness. Precision was not the cause; stripping SH from the *offline* renderer
+reproduced the deficit exactly.
+
+| render | sharpness |
+|---|---|
+| offline, SH degree 3 (reference) | 100% |
+| offline, SH degree 2 | 85% |
+| offline, SH degree 1 | 76% |
+| offline / browser, base colour only | 71% |
+| browser, SH3 `.spz`, default encoder | 82% |
+| **browser, SH3 `.spz`, 6-bit SH** | **92.5%** |
+
+Spark's `.spz` encoder quantises SH to 5 bits (degree 1) and 4 bits (degrees 2–3) while this
+model's coefficients have median magnitude ≈ 0.02, so most view-dependent colour rounded to
+zero. Re-quantising at 6 bits reached 92.5% (8 bits: 92.3% at 35% more data); decoded colour
+is within a median 1.4/255 of the trained model.
+
+**A software rasteriser masquerading as a renderer limit.** Two unrelated renderers measured
+the same 2.5–3.0 M splats/s across a 6× budget range — identical throughput from different
+implementations should implicate what they share. The display server runs on an integrated
+GPU the installed graphics stack does not support, so WebGL fell back to a CPU rasteriser
+while the discrete GPU sat idle. Routing WebGL through Vulkan gave ~270 M splats/s (90×).
+Every decimation and level-of-detail workaround introduced for the "renderer limit" was
+compensating for software rendering and was removed.
+
+**Viewpoint extrapolation beyond a forward-only capture.** A 90° turn produced dense needle
+artefacts on a bench and hedge — identically in the offline renderer, so it is the model.
+Of 81 training images within 10 m, the nearest viewing direction was 72° away. Along the
+straight, a training view lies within 20° for 100% of the route at a 15° turn, 24% at 30°,
+and 1% beyond 60°. Surfaces seen only edge-on are fitted by thin gaussians that are right
+from the path and wrong from the side. This is the retention finding at a larger scale, and
+it is fixed by side-facing views, not by more forward ones.
+
 ## 9. Practical recommendations
 
 1. **Before tuning, audit for mechanisms that are inert.** Grep for the

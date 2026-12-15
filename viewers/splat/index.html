@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hudson Esplanade Walkthrough</title>
+<style>
+  :root{ --ink:#10161a; --ink-2:#4a5a63; --ink-3:#7f9199;
+         --ground:#edefea; --panel:rgba(255,255,255,.9); --line:#c5ccc8; --accent:#1d6a5a; }
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+    --ink:#eef2f0; --ink-2:#a7b6b2; --ink-3:#7a8a86;
+    --ground:#0c1012; --panel:rgba(17,23,25,.88); --line:#283235; --accent:#5fd3b2; } }
+  *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden;
+    background:var(--ground);color:var(--ink);
+    font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  canvas{display:block}
+  .panel{position:fixed;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;backdrop-filter:blur(8px);padding:14px 16px;font-size:13px;line-height:1.55}
+  #hud{left:16px;top:16px;min-width:230px}
+  #hud h1{margin:0 0 2px;font-size:15px;letter-spacing:-.01em}
+  #hud .sub{color:var(--ink-3);font-size:11.5px;margin-bottom:10px}
+  #hud dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}
+  #hud dt{color:var(--ink-2)} #hud dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+  #keys{right:16px;bottom:16px;max-width:270px}
+  #keys b{display:inline-block;min-width:80px;font-family:ui-monospace,Menlo,monospace;
+    font-size:11.5px;color:var(--accent)}
+  #err{left:16px;bottom:16px;max-width:62ch;border-color:#b4473a;white-space:pre-wrap;
+    font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+  #gate{position:fixed;inset:0;display:grid;place-items:center;background:var(--ground);z-index:9;padding:24px;text-align:center}
+  #gate h2{font-size:21px;margin:0 0 8px;letter-spacing:-.02em}
+  #gate p{color:var(--ink-2);margin:0 0 18px;font-size:13.5px;line-height:1.6;max-width:44ch}
+  #go{font:inherit;font-size:14px;padding:11px 26px;border-radius:999px;
+    border:1px solid var(--accent);background:var(--accent);color:var(--ground);cursor:pointer}
+  #go:disabled{opacity:.6;cursor:default}
+  .bar{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:10px}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+</style>
+</head>
+<body>
+<div id="hud" class="panel" hidden>
+  <h1>Hudson Esplanade</h1>
+  <div class="sub">R5 · 30,000 iterations · full resolution, full colour</div>
+  <dl>
+    <dt>Position</dt><dd id="m-pos">—</dd>
+    <dt>Section</dt><dd id="m-chunk">—</dd>
+    <dt>Gaussians</dt><dd id="m-gs">—</dd>
+    <dt>Loaded</dt><dd id="m-drawn">—</dd>
+    <dt>FPS</dt><dd id="m-fps">—</dd>
+  </dl>
+  <div class="bar"><i id="m-bar"></i></div>
+</div>
+<div id="keys" class="panel" hidden>
+  <b>W S / ↑ ↓</b> along the path<br>
+  <b>A D / ← →</b> turn<br>
+  <b>Ctrl + ← →</b> pivot in place<br>
+  <b>Space / C</b> rise · drop<br>
+  <b>Shift</b> faster<br>
+  <b>drag</b> look around
+</div>
+<div id="note" class="panel" hidden style="left:50%;top:16px;transform:translateX(-50%);max-width:62ch;border-color:var(--accent)"></div>
+<div id="err" class="panel" hidden></div>
+<div id="gate"><div>
+  <h2>Walk the esplanade</h2>
+  <p>A 1.14 km Gaussian-splat reconstruction at <strong>full resolution</strong> —
+     4.5 million gaussians per 60 m section, no decimation. The renderer selects
+     what to draw per frame.</p>
+  <button id="go">Enter the map</button>
+  <div class="bar" style="margin-top:14px"><i id="p-bar"></i></div>
+</div></div>
+
+<script>
+window.__errs=[];
+function showErr(m){ window.__errs.push(String(m));
+  var e=document.getElementById('err');
+  if(e){e.hidden=false;e.textContent=window.__errs.join('\n\n').slice(0,2500);} }
+addEventListener('error',e=>showErr('error: '+(e.message||e.error)+'\n  '+(e.filename||'')+':'+(e.lineno||'')));
+addEventListener('unhandledrejection',e=>showErr('rejection: '+(e.reason&&(e.reason.stack||e.reason.message)||e.reason)));
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+  "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+
+const $  = id => document.getElementById(id);
+const QS = new URLSearchParams(location.search);
+const BASE = QS.get('base') || 'splats_sh/';   // full SH degree 3 (.spz, 6-bit SH), per-section local origins
+const DRIVE = parseFloat(QS.get('drive') || '0');
+const LOD  = QS.has('lod') ? (QS.get('lod') === 'quality' ? 'quality' : true) : false;
+
+// Every gaussian was fitted from a camera pitched 8.1 degrees DOWN, measured
+// from the recorded rotation matrices (mean -8.1, median -8.2, p10..p90
+// -9.0..-6.8). A LEVEL rail views those same flakes nearly edge-on, which is
+// what turns a 25:1 gaussian into a streak across the pavement. Open at the
+// capture pitch; dragging still overrides it.
+const PITCH0 = -8.1 * Math.PI / 180;
+const _p = QS.get('pitch');
+const START_S = 84;   // heading settles after the U-turn (measured from path.json)
+let RAIL=null, railS=(QS.get('s')!==null ? parseFloat(QS.get('s'))||0 : START_S),
+    railYaw=(parseFloat(QS.get('yaw')||'0')||0)*Math.PI/180,   // ?yaw=<deg> left of the path heading
+    railPitch = (_p !== null && _p !== '' && !isNaN(parseFloat(_p)))
+                ? parseFloat(_p) * Math.PI / 180 : PITCH0,
+    railEye=0;
+const keys=Object.create(null);
+addEventListener('keydown',e=>{keys[e.code]=true;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+
+function showNote(html){ const n=$('note'); n.innerHTML=html; n.hidden=false; }
+function gpuCheck(){
+  try {
+    const gl=document.createElement('canvas').getContext('webgl2');
+    if(!gl) return { ok:false, name:'no WebGL2' };
+    const d=gl.getExtension('WEBGL_debug_renderer_info');
+    const name=String(gl.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    return { ok: !/llvmpipe|softpipe|swiftshader|software|basic render/i.test(name), name };
+  } catch(e){ return { ok:false, name:String(e) }; }
+}
+async function start(){
+  const gpu = gpuCheck();
+  if (!gpu.ok) showNote(`<b>Your browser is drawing on the CPU, not the graphics card</b> `
+    + `(<code>${gpu.name.replace(/[<>&]/g,'')}</code>), so this will be very slow. `
+    + `Enable hardware acceleration in your browser settings, or on Linux try launching Chrome with `
+    + `<code>--use-angle=vulkan --ignore-gpu-blocklist</code>.`);
+  if (QS.get('auto') === 'lod') showNote('Switched to level-of-detail mode for this device to keep it smooth. '
+    + `<a href="${location.pathname}?nolod" style="color:inherit">Use full detail instead</a>.`);
+  RAIL = await (await fetch('path.json')).json();
+  const man = await (await fetch(BASE + (QS.has('clamp') ? 'manifest_clamp.json' : QS.has('fp') ? 'manifest_fp.json' : 'manifest.json'))).json();
+
+  const renderer = new THREE.WebGLRenderer({antialias:false});
+  const SS = parseFloat(QS.get('ss') || '2');   // matches the video's --ss 2
+  renderer.setPixelRatio(SS * (QS.has('dpr') ? devicePixelRatio : 1));
+  renderer.setSize(innerWidth, innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  const scene  = new THREE.Scene();
+  const NEAR = parseFloat(QS.get('near') ?? '1.5');   // matches the offline renderer
+  const FAR  = parseFloat(QS.get('far')  ?? '120');
+  const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, NEAR, FAR);
+  camera.up.set(0,0,1);
+  if (QS.has('pitch')) { /* set after decl */ }
+  const BUDGET = parseInt(QS.get('budget') || '8000000', 10);  // this machine; a 5090 does 4.54M at 60 FPS
+  const spark = new SparkRenderer({
+    renderer,
+    lodSplatCount: BUDGET,          // desktop default is 2.5M; tune with ?budget=
+    lodSplatScale: parseFloat(QS.get('lodscale') || '1.0'),
+    // Defaults to FALSE. Its own doc: "Inflate LoD splats to ensure opacity
+    // stays <= 1.0, producing a softer appearance." That is the coverage
+    // compensation a subset needs -- without it an LoD cut has the same
+    // isolated-flake problem as any other decimation, which is exactly the
+    // slivers that came back when LoD was switched on.
+    lodInflate: !QS.has('noinflate'),
+    // gsplat's "antialiased" mode dilates the 2D covariance by eps2d AND scales
+    // opacity by sqrt(detS/det(S+epsI)), which drives a needle's opacity toward
+    // zero. Our model is 25:1 median anisotropy with a 0.82 mm minor axis, so
+    // that compensation is doing a lot of work offline. These expose Spark's
+    // equivalents so the behaviour can be swept rather than argued about.
+    blurAmount:    parseFloat(QS.get('blur')    ?? '0.3'),
+    preBlurAmount: parseFloat(QS.get('preblur') ?? '0.0'),
+    maxStdDev:     parseFloat(QS.get('stddev')  ?? String(Math.sqrt(8))),
+    lodTraverseMode: QS.get('traverse') === 'standard' ? 'standard' : 'dynamic'
+  });
+  spark.enableLod = LOD !== false;
+  scene.background = new THREE.Color(0xdfe4e2);   // the page had no sky, so it rendered on black
+  scene.add(spark);
+  addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight;
+    camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+  // Stream full-resolution sections along the rail. Selection is by ARC LENGTH
+  // -- the section whose [s0,s1) contains you, plus neighbours within RADIUS --
+  // never by distance to a centroid, which on a 1.1 km corridor picks the wrong
+  // one (it chose section 1 while standing at 0 m).
+  const RADIUS = 75, KEEP = parseInt(QS.get('keep') || '4', 10);   // 4: room for the U-turn plaza plus prefetch
+  const meshes = new Map();           // index -> SplatMesh
+  let busy = false;
+  const sEnd = c => (c.s1 === null || c.s1 === undefined) ? man.length : c.s1;
+  const arcDist = c => (railS >= c.s0 && railS < sEnd(c)) ? 0
+                     : Math.min(Math.abs(railS - c.s0), Math.abs(railS - sEnd(c)));
+
+  // Which sections to hold: the KEEP with the lowest score, where a section you
+  // are inside scores 0, one AHEAD scores half its arc distance and one BEHIND
+  // scores its full arc distance. Anything outside that set is evicted at once.
+  //
+  // The previous rule only evicted a section once it was > 135 m away and only
+  // loaded while below KEEP. With KEEP = 3 that deadlocked: at 50 m sections
+  // 0,1,2 filled the budget, section 0 did not qualify for eviction until 195 m,
+  // so section 3 (180 m) could not even START loading until you were 15 m
+  // inside it -- and every later section inherited the same lag.
+  let travelDir = 1;                  // +1 forward, -1 backward, from recent motion
+  // A section's rank is the SMALLER of two distances: how far its ground is from
+  // the camera in space, and how far ahead it is along the route. Arc length alone
+  // is wrong on this route, because it U-turns: at 103 m the camera stands inside
+  // section 0's ground while section 0 is 43 m behind in arc length, so an
+  // arc-only rule dropped it and half the plaza rendered as empty background.
+  const boxDist = c => Math.hypot(
+      Math.max(c.bbox_min[0] - camera.position.x, 0, camera.position.x - c.bbox_max[0]),
+      Math.max(c.bbox_min[1] - camera.position.y, 0, camera.position.y - c.bbox_max[1]));
+  const arcScore = c => {
+    const e = sEnd(c);
+    if (railS >= c.s0 && railS < e) return 0;
+    const ahead = c.s0 >= railS;
+    const d = ahead ? c.s0 - railS : railS - e;
+    return (ahead === (travelDir > 0)) ? d * 0.5 : d * 2.5;   // behind gives way sooner
+  };
+  const score = c => Math.min(boxDist(c), arcScore(c));
+  const desired = () => man.chunks.slice().sort((a, b) => score(a) - score(b))
+                                  .slice(0, KEEP).map(c => c.index);
+  window.__hud = { loaded: [], resident: [], events: [] };
+  const logEv = (kind, idx) => {
+    const ev = { kind, idx, s: +railS.toFixed(1), t: +(performance.now()/1000).toFixed(2) };
+    window.__hud.events.push(ev);
+    console.log('[hud]', JSON.stringify(ev));
+  };
+
+  // Over the internet one section is 60-110 MB and takes ~4-6 s warm, up to 30 s
+  // cold -- about the time it takes to walk through 60 m. Downloads used to happen
+  // one at a time, inside the decode lock, so a slow first section stalled every
+  // section behind it (a live drive spent 71 of 104 s in unloaded ground and never
+  // loaded sections 2-7). Bytes are now fetched ahead, in parallel, and handed to
+  // Spark already in memory. HF serves them via signed no-store redirects, so the
+  // browser cache cannot do this for us.
+  const bytes = new Map();             // section index -> Promise<Uint8Array>
+  const MAX_FETCH = 3;
+  let inflight = 0; const fetchQueue = [];
+  function pump(){
+    while (inflight < MAX_FETCH && fetchQueue.length){
+      const { idx, resolve, reject } = fetchQueue.shift();
+      const c = man.chunks.find(x => x.index === idx);
+      inflight++;
+      fetch(BASE + c.file).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${c.file}`); return r.arrayBuffer(); })
+        .then(b => resolve(new Uint8Array(b)), reject)
+        .finally(() => { inflight--; pump(); });
+    }
+  }
+  function getBytes(idx){
+    if (!bytes.has(idx)){
+      const pr = new Promise((resolve, reject) => fetchQueue.push({ idx, resolve, reject }));
+      pr.catch(() => bytes.delete(idx));
+      bytes.set(idx, pr); pump();
+    }
+    return bytes.get(idx);
+  }
+  function prefetchPlan(){
+    // what we hold, plus the next two sections in the direction of travel
+    const want = new Set(desired());
+    const ahead = man.chunks.filter(c => travelDir > 0 ? c.s0 >= railS : sEnd(c) <= railS)
+                            .sort((a,b) => travelDir > 0 ? a.s0 - b.s0 : sEnd(b) - sEnd(a))
+                            .slice(0, KEEP + 2).map(c => c.index);
+    for (const i of ahead) want.add(i);
+    for (const i of want) getBytes(i);
+    for (const i of [...bytes.keys()]) if (!want.has(i) && !meshes.has(i)) bytes.delete(i);  // free memory
+  }
+  const ready = new Set();            // resident AND finished decoding
+
+  async function reconcile(){
+    if (busy) return;
+    busy = true;
+    try {
+      const want = new Set(desired());
+      prefetchPlan();
+      for (const [i, m] of [...meshes]){            // evict everything not wanted
+        if (!want.has(i)){
+          scene.remove(m); if (m.dispose) m.dispose(); meshes.delete(i); ready.delete(i);
+          logEv('evict', i);
+        }
+      }
+      const order = [...want].filter(i => !meshes.has(i))
+                             .sort((a, b) => score(man.chunks.find(c => c.index === a))
+                                           - score(man.chunks.find(c => c.index === b)));
+      if (order.length){
+        const c = man.chunks.find(x => x.index === order[0]);
+        // extSplats: Spark's 32-byte format -- float32 centres, float16 colour and
+        // log-scales, 32-bit rotation -- instead of the 16-byte default
+        // (float16 centres, 8-bit colour/scale). ?packed reverts for comparison.
+        logEv('load-start', c.index);
+        const data = await getBytes(c.index);
+        // re-evaluate AFTER the download: the snapshot above cannot know you moved
+        if (!new Set(desired()).has(c.index)) { logEv('skip-stale', c.index); return; }
+        const m = new SplatMesh({ fileBytes: data, fileType: 'spz', fileName: c.file,
+                                  lod: LOD, extSplats: !QS.has('packed') });
+        // Spark packs splat centres as float16; sections are stored relative to
+        // their own origin and placed here in full precision.
+        if (c.origin) m.position.set(c.origin[0], c.origin[1], c.origin[2]);
+        meshes.set(c.index, m);
+        scene.add(m);
+        await m.initialized;
+        if (meshes.get(c.index) === m){ ready.add(c.index); window.__hud.loaded.push(c.index); logEv('load-done', c.index); }
+      }
+      window.__hud.resident = [...meshes.keys()].sort((a,b)=>a-b);
+    } catch (err){ showErr('section: ' + (err && (err.stack||err.message) || err)); }
+    finally { busy = false; }
+  }
+
+  await reconcile();
+  $('m-gs').textContent = (man.total/1e6).toFixed(1)+' M total';
+  $('gate').remove(); $('hud').hidden=false; $('keys').hidden=false;
+
+  const dom = renderer.domElement;
+  let drag=false,lx=0,ly=0;
+  dom.addEventListener('mousedown',e=>{if(e.button===0){drag=true;lx=e.clientX;ly=e.clientY;}});
+  addEventListener('mouseup',()=>drag=false);
+  addEventListener('mousemove',e=>{ if(!drag)return;
+    railYaw-=(e.clientX-lx)*0.004; railPitch-=(e.clientY-ly)*0.004;
+    railPitch=Math.max(-1.2,Math.min(1.2,railPitch)); lx=e.clientX; ly=e.clientY; });
+
+  let last=performance.now(), fpsT0=last, fpsN=0, sinceLoad=0;
+  const autoLod = !QS.has('lod') && !QS.has('nolod') && !QS.has('noauto');
+  let probeT0 = null, probeFrames = 0, probeDone = !autoLod;
+  const tgt=new THREE.Vector3();
+  renderer.setAnimationLoop(()=>{
+    const now=performance.now(); const dt=Math.min((now-last)/1000,0.1); last=now;
+    if (!probeDone && (window.__hud?.loaded || []).length >= 2){
+      if (probeT0 === null){ probeT0 = now + 1500; probeFrames = 0; }      // let it settle first
+      else if (now >= probeT0){
+        probeFrames++;
+        if (now - probeT0 >= 4000){
+          probeDone = true;
+          const fpsMeasured = probeFrames * 1000 / (now - probeT0);
+          if (fpsMeasured < parseFloat(QS.get('lodfps') || '24')){   // ?lodfps= for testing
+            const q = new URLSearchParams(location.search); q.set('lod',''); q.set('auto','lod');
+            location.replace(location.pathname + '?' + q.toString());
+          }
+        }
+      }
+    }
+    fpsN++; if(now-fpsT0>=500){ $('m-fps').textContent=(fpsN*1000/(now-fpsT0)).toFixed(0);
+      fpsN=0; fpsT0=now; }
+
+    const ctrl=keys.ControlLeft||keys.ControlRight;
+    const spd=(keys.ShiftLeft||keys.ShiftRight?36:14)*dt, turn=1.5*dt*(ctrl?1.6:1);
+    const prevS = railS;
+    if(!ctrl){ if(keys.KeyW||keys.ArrowUp) railS+=spd; if(keys.KeyS||keys.ArrowDown) railS-=spd; }
+    if (DRIVE) railS += DRIVE * dt;                 // ?drive=<m/s> autopilot for testing
+    if (railS !== prevS) travelDir = railS > prevS ? 1 : -1;
+    if(keys.KeyA||keys.ArrowLeft) railYaw+=turn;
+    if(keys.KeyD||keys.ArrowRight) railYaw-=turn;
+    if(keys.Space) railEye+=3*dt; if(keys.KeyC) railEye-=3*dt;
+    railEye=Math.max(-1,Math.min(40,railEye));
+    railS=Math.max(0,Math.min(RAIL.length,railS));
+    const hereC = man.chunks.find(c => railS >= c.s0 && railS < sEnd(c));
+    const waiting = hereC && !ready.has(hereC.index);
+    if (waiting){ railS = prevS; window.__hud.blocked_s = (window.__hud.blocked_s || 0) + dt; }
+    window.__hud.s = railS;                       // AFTER the gate: where you actually are
+
+    const f=Math.max(0,Math.min(RAIL.n-1.001, railS/RAIL.step));
+    const i=Math.floor(f), t=f-i;
+    const a=RAIL.pos[i], b=RAIL.pos[Math.min(i+1,RAIL.n-1)];
+    let ya=RAIL.yaw[i], yb=RAIL.yaw[Math.min(i+1,RAIL.n-1)];
+    let dy=yb-ya; while(dy>Math.PI)dy-=2*Math.PI; while(dy<-Math.PI)dy+=2*Math.PI;
+    const yaw=ya+dy*t+railYaw, cp=Math.cos(railPitch);
+    camera.position.set(a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t+railEye);
+    tgt.set(camera.position.x+Math.cos(yaw)*10*cp,
+            camera.position.y+Math.sin(yaw)*10*cp,
+            camera.position.z+Math.sin(railPitch)*10);
+    camera.lookAt(tgt);
+
+    $('m-pos').textContent = waiting ? `${railS.toFixed(0)} m \u2014 loading next section\u2026`
+                                     : `${railS.toFixed(0)} m of ${RAIL.length.toFixed(0)}`;
+    const here = man.chunks.find(c => railS >= c.s0 && railS < sEnd(c));
+    $('m-chunk').textContent = here ? `${here.index} (${here.s0.toFixed(0)}\u2013${sEnd(here).toFixed(0)} m)` : '\u2014';
+    sinceLoad += dt;
+    if (sinceLoad > 0.4){ sinceLoad = 0; reconcile(); }
+    let total = 0; for (const i of meshes.keys()){
+      const c = man.chunks.find(x => x.index === i);
+      if (c) total += c.count;
+    }
+    $('m-drawn').textContent = (total/1e6).toFixed(2)+` M in ${meshes.size} section`+(meshes.size===1?'':'s')
+      + (spark.enableLod ? ` \u00b7 ${(spark.lodSplatCount/1e6).toFixed(1)}M budget` : ' \u00b7 all');
+    $('m-bar').style.width = (100*railS/RAIL.length)+'%';
+    renderer.render(scene,camera);
+  });
+}
+if (QS.has('autostart')) addEventListener('load', () => setTimeout(() => $('go').click(), 100));
+$('go').addEventListener('click',()=>{ $('go').disabled=true; $('go').textContent='Loading…';
+  start().catch(e=>{ $('go').textContent='Failed'; showErr('start(): '+(e&&(e.stack||e.message)||e)); }); });
+</script>
+</body>
+</html>

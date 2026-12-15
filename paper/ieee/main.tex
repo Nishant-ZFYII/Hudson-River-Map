@@ -42,6 +42,11 @@ model is; none changes how much of that quality survives a viewpoint change. We
 use retention to falsify three successive explanations of our own, and report
 that increasing view density---the one intervention that should reduce the
 parallax fine detail must survive---loses under two independent controls.
+Delivering the 56.4-million-gaussian model to a web browser exposed four
+further effects that silently degrade a splat map in deployment: float16
+centre quantisation at a georeferenced offset, the share of sharpness carried
+by spherical harmonics, software rasterisation masquerading as a renderer
+limit, and viewpoint extrapolation beyond a forward-only capture.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -50,7 +55,7 @@ generalisation, negative results
 \end{IEEEkeywords}
 
 \section{Introduction}
-Work on 3D Gaussian Splatting (3DGS) pipelines tends to proceed by tuning: a
+Work on 3D Gaussian Splatting (3DGS)~\cite{kerbl2023} pipelines tends to proceed by tuning: a
 hyperparameter sweep, a loss re-weighting, a densification schedule. This paper
 reports what happened when a mature pipeline was instead \emph{audited}---when
 we asked, for each mechanism in the codebase, whether it was actually running.
@@ -76,6 +81,9 @@ and that view density does not improve it even at matched epochs
 (Secs.~\ref{sec:retention},~\ref{sec:bounds}).
 \item A record of three self-falsified explanations and the measurements that
 killed them (Sec.~\ref{sec:falsified}).
+\item Four measured failure modes in delivering a large outdoor splat map to a
+browser, each with its cause isolated by reproducing it in the offline renderer
+(Sec.~\ref{sec:web}).
 \end{enumerate}
 
 \section{Setup}
@@ -119,7 +127,7 @@ each of two four-arm blocks.
 \textbf{Mechanism} & \textbf{Outcome} \\
 \midrule
 Masked D-SSIM & $+11.42\%$ ($t{=}{+}7.92$) \\
-Mip-Splatting antialiasing & $+13.13\%$ ($t{=}{+}8.11$) \\
+Mip-Splatting antialiasing~\cite{yu2024mip} & $+13.13\%$ ($t{=}{+}8.11$) \\
 Anisotropy clamp (50:1) & needles $6.84\% \to 2.17\%$ \\
 Opacity reset & fixed; \textbf{hurts} \\
 Gaussian splitting & 138k splits; \textbf{no change} \\
@@ -145,7 +153,7 @@ noticing the mechanism was dead.
 \subsection{What the audit did not cover, and should have}
 The largest single perceptual effect in the project was not in the training
 loop. The renderer took one sample per output pixel; supersampling at
-$2\times$ gave b1 $+11.50\%$ and LPIPS $-2.83\%$, the largest LPIPS effect
+$2\times$ gave b1 $+11.50\%$ and LPIPS~\cite{zhang2018} $-2.83\%$, the largest LPIPS effect
 measured anywhere.
 
 Three further findings sat in the same blind spot: the evaluation scored
@@ -243,6 +251,97 @@ capacity. A 78\% capacity change moved retention by less than 0.002.
 Each was plausible, each was stated before measurement, and each was killed by
 a measurement taking under an hour.
 
+
+\section{Delivering the model to a browser}\label{sec:web}
+The trained model (19 sections, 56{,}368{,}764 gaussians, 1{,}142\,m) was
+published as an interactive walkthrough using the Spark WebGL renderer
+\cite{spark}, streaming sections along the capture trajectory. Four effects
+each made the browser render visibly worse than the offline renderer that
+produced the project video. In every case we isolated the cause by
+reproducing the browser's defect inside the offline renderer (gsplat
+\cite{gsplat}) at an identical pose, so the attribution does not rest on
+reasoning about an opaque renderer.
+
+\subsection{Float16 centres at a georeferenced offset}
+The full-resolution model rendered with long dark bands fanning across the
+ground toward the camera. Ten hypotheses were excluded by direct test, including
+spherical harmonics, anisotropy (a 6:1 clamp left the bands unchanged), level
+of detail, near-plane clipping, supersampling, and file precision (a float32
+\texttt{.ply} was identical). The cause was that Spark stores splat centres
+as float16, and the scene's coordinates lie about $1{,}040$\,m from the
+origin, where float16 resolves only $1.0$\,m in $y$ and $0.125$\,m in $x$. Every
+gaussian snapped onto a 1\,m plane, and with a route heading of $163^\circ$
+those planes lie along the line of sight. Rounding gsplat's centres to float16
+reproduced the bands exactly. Storing each section relative to its own origin
+(maximum local extent $40.1$\,m, float16 step $\le 3.1$\,cm) and restoring the
+offset through the mesh transform removed them; an offline render with
+float16 \emph{local} centres was indistinguishable from float32. The float32
+file did not help because the renderer repacks every input format into the
+same float16 layout. Any georeferenced splat map viewed in such a renderer is
+exposed to this.
+
+\subsection{Spherical harmonics carry the fine detail}
+The browser render measured $71\%$ of the offline renderer's sharpness
+(Laplacian variance over the ground region, same pose and resolution).
+Precision was not the cause: switching to Spark's 32-byte format with float32
+centres changed nothing measurable. Removing spherical harmonics from the
+\emph{offline} renderer reproduced the deficit exactly, and adding them back
+degree by degree recovered it (Table~\ref{tab:sh}). Shipping degree~3 in
+\texttt{.spz} \cite{spz} with Spark's own encoder reached only $82\%$, because
+it quantises SH to 5 bits (degree~1) and 4 bits (degrees~2--3) while this
+model's coefficients have median magnitude $\approx 0.02$, so most
+view-dependent colour rounded to zero. Re-quantising the SH block to 6 bits
+reached $92.5\%$ (8 bits: $92.3\%$, at $35\%$ more data), with decoded colour
+within a median $1.4/255$ of the trained model. The full model is 1.75\,GB.
+
+\begin{table}[t]
+\caption{Sharpness at one pose relative to the offline renderer with full
+spherical harmonics (degree~3).}
+\label{tab:sh}
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Render} & \textbf{Sharpness} \\
+\midrule
+Offline, SH degree 3 (reference) & 100\% \\
+Offline, SH degree 2 & 85\% \\
+Offline, SH degree 1 & 76\% \\
+Offline, base colour only & 71\% \\
+Browser, base colour only & 71\% \\
+Browser, SH3 \texttt{.spz}, default encoder & 82\% \\
+Browser, SH3 \texttt{.spz}, 6-bit SH & \textbf{92.5\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{A software rasteriser masquerading as a renderer limit}
+Early measurements put two unrelated browser renderers at the same throughput,
+2.5--3.0\,M splats/s across a $6\times$ range of splat budgets. Identical
+throughput from different implementations should have implicated the shared
+substrate at once. On this workstation the display server runs on an
+integrated GPU unsupported by the installed graphics stack, so the browser's
+OpenGL path fell back to a CPU rasteriser while the discrete GPU sat idle;
+routing WebGL through Vulkan gave about $270$\,M splats/s, a $90\times$
+difference. Decimation, level-of-detail tiers and splat inflation introduced
+to work around the ``renderer limit'' were all compensating for software
+rendering and were removed. The deployed viewer now detects a software
+renderer and says so.
+
+\subsection{Viewpoint extrapolation beyond a forward-only capture}
+Turning the browser camera $90^\circ$ from the route produced dense needle
+artefacts on a bench and hedge. The offline renderer at the same pose produced
+the same artefacts, so this is the model, not the viewer. Of 81 training
+images within 10\,m of that point, the nearest viewing direction was
+$72^\circ$ from the rendered one; along the straight, a training view lies
+within $20^\circ$ for $100\%$ of the route at a $15^\circ$ turn, $24\%$ at
+$30^\circ$, and $1\%$ beyond $60^\circ$. The forward-facing capture constrains
+surfaces only from along the path, and a surface seen only edge-on is
+fitted by thin, elongated gaussians that are correct from the training
+direction and wrong from the side. This is the retention finding of
+Sec.~\ref{sec:retention} at a larger scale: detail that degrades under a
+half-metre shift does not survive a quarter turn. Adding forward views (the
+merge of Sec.~\ref{sec:bounds}) cannot fix it; side-facing views would.
+
 \section{Threats to validity}
 \textbf{Single scene.} Every number is one capture, one route, one rig. We
 claim the method and the diagnostic transfer, not the magnitudes.
@@ -285,6 +384,12 @@ backdrop.
 \item Evaluate on both splits and report the ratio.
 \item Pair every comparison per view; read effect sizes beside $t$.
 \item Treat a result that is too good as a bug report.
+\item When two independent implementations converge on the same number,
+suspect what they share before tuning either.
+\item Re-origin georeferenced coordinates before handing them to any renderer
+that may store positions at reduced precision.
+\item Measure deployed quality against the offline renderer at an identical
+pose, and attribute every gap by reproducing it offline.
 \end{enumerate}
 
 \section{Conclusion}
@@ -296,7 +401,18 @@ the one data-side intervention that should have helped loses twice under two
 different controls. What remains is compute, and a representation question
 tuning cannot reach: the deficit at 1--2\,px is not that gaussians cannot
 represent fine detail, but that they cannot place it so it survives half a
-metre of camera motion.
+metre of camera motion. The same limit reappears in deployment, where a
+quarter turn away from the captured direction exposes surfaces the model was
+never asked to get right.
+
+\section*{Data and code availability}
+Interactive walkthrough:
+\url{https://huggingface.co/spaces/NishantPushparaju/hudson-esplanade}.
+Model sections: \url{https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-splats}.
+Training logs (47 runs): \url{https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-tensorboard}.
+Figures: \url{https://huggingface.co/spaces/NishantPushparaju/hudson-esplanade-figures}.
+Code and campaign record: \url{https://github.com/Nishant-ZFYII/Hudson-River-Map}, branch
+\texttt{gaussian-splat-pipeline}.
 
 \section*{Acknowledgment}
 Deliverable: 19 chunks over 1{,}142\,m, 56{,}368{,}764 gaussians, 67\,h\,03\,m
@@ -314,6 +430,10 @@ Gaussian splatting,'' \emph{arXiv:2409.06765}, 2024.
 \bibitem{zhang2018} R. Zhang, P. Isola, A. A. Efros, E. Shechtman, and O. Wang,
 ``The unreasonable effectiveness of deep features as a perceptual metric,'' in
 \emph{Proc. IEEE/CVF CVPR}, 2018.
+\bibitem{spark} World Labs, ``Spark: an advanced 3D Gaussian Splatting
+renderer for THREE.js,'' 2025. [Online]. Available: \url{https://sparkjs.dev}
+\bibitem{spz} Niantic, ``SPZ: a compressed file format for 3D Gaussian
+splats,'' 2024. [Online]. Available: \url{https://github.com/nianticlabs/spz}
 \end{thebibliography}
 
 \end{document}

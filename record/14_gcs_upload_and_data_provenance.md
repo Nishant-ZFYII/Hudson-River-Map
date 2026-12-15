@@ -141,7 +141,7 @@ Resume took **1h 18m** instead of re-sending 294 GiB (4.6 h).
 
 - **Never pipe `gcloud storage` through `tee`** — it suppresses its progress
   display on a non-TTY. This cost a whole false-start debugging cycle.
-- `np3129@nyu.edu` lacks `storage.buckets.get`. Consequences: the console bucket
+- the uploading Google account lacks `storage.buckets.get`. Consequences: the console bucket
   browser looks empty (it enumerates per-project); `buckets describe` fails; and
   gcloud's parallel-composite-upload compatibility probe errors noisily. Set
   `parallel_composite_upload_enabled=False` explicitly — no speed is lost, since

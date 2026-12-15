@@ -176,3 +176,51 @@ is a publication argument, not an engineering one.
 R5 is a full-map model, took the `if` branch, and produced exactly the one
 file it should have. Nothing failed. The earlier report that "the second pass
 didn't run" was a misreading of the script.
+
+## 7. The web viewer: two measurement artefacts, found 2026-12-14
+
+Building a browser walkthrough of R5 took most of a day because two separate
+problems each looked like a modelling defect.
+
+### 7.1 The browser was rendering on the CPU
+
+Every early viewer measurement ran at ~2.5-3.0 M splats/second regardless of
+renderer (@mkkellogg/gaussian-splats-3d: 0.5 M at 6 FPS; Spark: 2.5 M at 1 FPS
+and 0.4 M at 7 FPS). Two unrelated renderers converging on the same throughput
+was the tell, and it was read late. Cause: X on this machine runs on the Intel
+iGPU (PCI 8086:7d67), which this Mesa does not support, so Chrome's GL path
+fell to `llvmpipe` and WebGL was blocklisted outright. Vulkan reaches the RTX
+5090 fine, so `google-chrome --use-angle=vulkan --enable-features=Vulkan
+--ignore-gpu-blocklist` gives hardware WebGL (verified headless:
+`ANGLE (NVIDIA, Vulkan 1.4.341 (NVIDIA GeForce RTX 5090))`). Throughput went
+from ~3 M to ~270 M splats/s. The decimation to 11%, the 40k horizon tier and
+the 1.7x inflation hack were all compensating for software rasterisation and
+were removed.
+
+### 7.2 Spark stores splat centres as float16
+
+With the GPU fixed, the full-resolution model rendered with severe dark bands
+fanning across the pavement. Ruled out, each by direct test: the model (video
+clean at the same spot), geometry encoding (covariance error < 1.3%), opacity
+filtering, spherical harmonics (DC-only offline render clean), Spark's dilation
+and opacity compensation (same `sqrt(detOrig/det)` formula as gsplat), LoD,
+2x supersampling, camera pitch, near plane, a float32 .ply, and a 6:1
+anisotropy clamp. None changed the bands.
+
+Cause: Spark packs centres as float16. The scene sits ~1,040 m from the origin
+(y in -1073..-1006), where float16 represents only every 1.0 m in y and every
+0.125 m in x. Every gaussian snapped onto 1 m planes of constant y; with the
+route heading 163 degrees those planes lie along the line of sight. Reproduced
+exactly offline by rounding gsplat's centres to float16.
+
+Fix: each section is exported relative to its own bbox centre (max local
+extent 40.1 m, float16 step <= 3.1 cm) and placed with `mesh.position`.
+Offline float16-local render is indistinguishable from float32; the browser
+now matches the offline render at 52 FPS with 9.27 M gaussians resident.
+
+Generalisation worth stating in the paper: any georeferenced splat map viewed
+in a float16-centre renderer will do this. Most published scenes are captured
+near their own origin and never meet it.
+
+Why the float32 .ply test did not catch it: Spark repacks every input format
+into the same float16 PackedSplats, so file precision was irrelevant.
