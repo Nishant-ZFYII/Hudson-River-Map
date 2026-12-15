@@ -113,6 +113,40 @@ addEventListener('keydown',e=>{keys[e.code]=true;
 addEventListener('keyup',e=>{keys[e.code]=false;});
 
 function showNote(html){ const n=$('note'); n.innerHTML=html; n.hidden=false; }
+
+// Hugging Face answers 429 once a network has spent its allowance (3,000 file
+// requests per 5 minutes per IP address). This page needs about 20 a visit, so
+// that only happens when something else on the same connection spent it --
+// e.g. the point-cloud map before it was fixed. Wait out the window Hugging
+// Face names in its RateLimit header and carry on, rather than failing. A
+// missing file (404) still fails at once.
+function tellWait(msg){
+  if ($('gate')) { $('go').textContent = msg; return; }
+  let w = $('wait');
+  if (!w){ w = document.createElement('div'); w.id = 'wait'; w.className = 'panel';
+           w.style.cssText = 'left:50%;bottom:16px;transform:translateX(-50%);max-width:62ch';
+           document.body.appendChild(w); }
+  w.textContent = msg; w.hidden = false;
+}
+function clearWait(){ const w = $('wait'); if (w) w.hidden = true; }
+async function fetchRetry(url, what){
+  for (let attempt = 1; ; attempt++){
+    let r = null, err = null;
+    try { r = await fetch(url); } catch (e) { err = e; }
+    if (r && r.ok){ if (attempt > 1) clearWait(); return r; }
+    if (r && r.status === 404) throw new Error(`HTTP 404 for ${what}`);
+    if (attempt >= 12) throw new Error(`gave up on ${what}: ` + (r ? `HTTP ${r.status}` : err));
+    let secs = Math.min(30, 2 ** attempt), limited = r && r.status === 429;
+    if (limited){ const t = /t=(\d+)/.exec(r.headers.get('RateLimit') || ''); secs = t ? +t[1] + 2 : 60; }
+    window.__hud && (window.__hud.retries = (window.__hud.retries || 0) + 1);
+    for (let left = secs; left > 0; left--){
+      tellWait(limited ? `Hugging Face is limiting requests from this network. Retrying in ${left} s…`
+                       : `Connection problem loading ${what}. Retrying in ${left} s…`);
+      await new Promise(res => setTimeout(res, 1000));
+    }
+    if ($('gate')) $('go').textContent = 'Loading…';
+  }
+}
 function gpuCheck(){
   try {
     const gl=document.createElement('canvas').getContext('webgl2');
@@ -130,8 +164,8 @@ async function start(){
     + `<code>--use-angle=vulkan --ignore-gpu-blocklist</code>.`);
   if (QS.get('auto') === 'lod') showNote('Switched to level-of-detail mode for this device to keep it smooth. '
     + `<a href="${location.pathname}?nolod" style="color:inherit">Use full detail instead</a>.`);
-  RAIL = await (await fetch('path.json')).json();
-  const man = await (await fetch(BASE + (QS.has('clamp') ? 'manifest_clamp.json' : QS.has('fp') ? 'manifest_fp.json' : 'manifest.json'))).json();
+  RAIL = await (await fetchRetry('path.json', 'the route')).json();
+  const man = await (await fetchRetry(BASE + (QS.has('clamp') ? 'manifest_clamp.json' : QS.has('fp') ? 'manifest_fp.json' : 'manifest.json'), 'the section list')).json();
 
   const renderer = new THREE.WebGLRenderer({antialias:false});
   const SS = parseFloat(QS.get('ss') || '2');   // matches the video's --ss 2
@@ -233,7 +267,7 @@ async function start(){
       const { idx, resolve, reject } = fetchQueue.shift();
       const c = man.chunks.find(x => x.index === idx);
       inflight++;
-      fetch(BASE + c.file).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${c.file}`); return r.arrayBuffer(); })
+      fetchRetry(BASE + c.file, `section ${idx}`).then(r => r.arrayBuffer())
         .then(b => resolve(new Uint8Array(b)), reject)
         .finally(() => { inflight--; pump(); });
     }

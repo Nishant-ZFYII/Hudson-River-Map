@@ -224,3 +224,40 @@ near their own origin and never meet it.
 
 Why the float32 .ply test did not catch it: Spark repacks every input format
 into the same float16 PackedSplats, so file precision was irrelevant.
+
+## 8. Hosting the point cloud: Hugging Face rate limit (2026-12-15)
+
+**What broke.** The true-colour map on GitHub Pages streamed its 454 MB octree from the
+Hugging Face dataset through `resolve/` URLs. Potree reads an octree as thousands of
+small byte ranges, and every one was a Hugging Face `resolve` request. Anonymous
+visitors get **3,000 resolve requests per 5 minutes per IP address** (`RateLimit-Policy:
+"fixed window";"resolvers";q=3000;w=300`). Measured offline by counting requests:
+opening the map took ~1,600, 10 s of walking reached 3,000, and 100 s reached 11,000.
+After that Hugging Face answered 429. Upstream Potree decoded the 429 page as point
+data, those nodes stayed "loading" forever, and the map stopped. The splat Space on
+the same IP then failed at `manifest.json`. Earlier checks loaded one view and never
+counted requests, which is how it shipped.
+
+**Fix.**
+- The octree is served by GitHub Pages, split into five parts of ≤ 96 MiB
+  (`parts.json`; SHA-256 of the concatenation equals the original).
+- A page-side reader (`window.potreeFetchRange`, hooked into Potree at the two
+  `HUDSON PATCH` sites) stitches ranges across parts and validates every response.
+- Hugging Face is an automatic fallback. The page resolves each file **once** to its
+  CDN link (`us.aws.cdn.hf.co`, `Expires` = 1 h) and reads ranges from the CDN,
+  renewing the link 5 min early or on a 403.
+- Measured on the live service: 751 CDN reads moved the resolver count by 7. CDN
+  reads are not counted.
+
+**Tests** (`tools/viewer_test/pcsources.mjs`, offline, staged site at its real
+github.io address, Hugging Face simulated incl. the 302 to the CDN):
+- 31/31 octree ranges byte-exact, 16 of them crossing part boundaries.
+- Normal visit: 8,325 pieces from GitHub, 0 Hugging Face requests.
+- GitHub down: 6,659 pieces via the CDN for 2 link requests.
+- Links expiring every 400 reads: kept loading.
+- 429 on link: rested the `t=` seconds, resumed.
+- 8% random GitHub failures: all retried, no holes.
+
+**Rule.** Never point a tiled or range-reading viewer at Hugging Face `resolve/` URLs
+per piece. Resolve once, then read from the CDN. And when testing anything served by
+a rate-limited host, count requests; the tests here share the user's IP and quota.

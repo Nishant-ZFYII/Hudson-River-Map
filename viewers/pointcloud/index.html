@@ -38,6 +38,7 @@
   <h1>Hudson Esplanade</h1>
   <div class="r"><span class="k">points</span><span id="npts">…</span></div>
   <div class="r"><span class="k">source</span><span id="csrc">…</span></div>
+  <div class="r"><span class="k">served by</span><span id="cdata">…</span></div>
   <div class="r"><span class="k">extent</span><span id="cext">…</span></div>
 
   <hr>
@@ -51,7 +52,6 @@
   </div>
   <div class="row">
     <button id="over">overview</button>
-    <button id="cloud">cloud: clean3</button>
     <button id="nav">nav: rail</button>
   </div>
   <div id="navhelp" style="margin-top:6px;font-size:11px;line-height:1.6;opacity:.75">
@@ -81,20 +81,157 @@
 <script src="libs/i18next/i18next.js"></script>
 <script src="libs/jstree/jstree.js"></script>
 <script src="libs/three.js/build/three.js"></script>
-<script src="build/potree/potree.820ea479.js"></script>
+<script src="build/potree/potree.fcec608e.js"></script>
 <script src="libs/plasio/js/laslaz.js"></script>
 <script>
 // NOTE: never declare a top-level `const $` here -- it shadows window.$ for
 // every script on the page and Potree's viewer.js then hits it in the TDZ.
 const el = id => document.getElementById(id);
 
-// Where the octree lives. On GitHub Pages it cannot be in the repo -- the
-// octree is 454 MB and GitHub caps a file at 100 MB -- so it streams from a
-// Hugging Face dataset (CORS and byte ranges both verified). From disk, the
-// local copy. ?remote forces the Hugging Face copy for testing before a push.
-const CLOUD_BASE = (location.hostname.endsWith("github.io") || new URLSearchParams(location.search).has("remote"))
-  ? "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/metadata.json"
-  : "pointclouds/run2_clean3/metadata.json";
+// ------------------------------------------------------------ where the data comes from
+// Every byte range Potree asks for comes through window.potreeFetchRange
+// (hooked into build/potree/potree.<hash>.js; search "HUDSON PATCH"). Two sources, in order:
+//  1. this site. On GitHub Pages the 454 MB octree is split into 96 MiB parts
+//     (GitHub refuses files over 100 MiB) and stitched back together here.
+//     The bytes are identical: nothing is decimated.
+//  2. the Hugging Face dataset. It is asked ONCE per file for its CDN link,
+//     and pieces then go straight to the CDN. Asking Hugging Face for every
+//     piece, as Potree does by default, spent its 3,000-requests-per-5-minutes
+//     allowance within ten seconds of walking, after which nothing loaded.
+//     The CDN link expires after an hour; it is renewed five minutes early,
+//     and at once if the CDN refuses it.
+// A source that keeps failing rests and the other takes over; a piece is
+// retried, never handed to the decoder half-delivered. ?source=site or
+// ?source=hf pins one source, for testing.
+const PC_DIR = "pointclouds/run2_clean3/";
+const HF_DIR = "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/";
+const PIN = new URLSearchParams(location.search).get("source");
+const PCSTAT = window.__pc = { site: 0, hf: 0, retries: 0, resolves: 0, rested: [] };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function readRange(url, a, z){
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch(url, { headers: { Range: `bytes=${a}-${z}` }, signal: ctl.signal });
+    if (r.status !== 206 && r.status !== 200)
+      throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, rl: r.headers.get("RateLimit") });
+    let buf = await r.arrayBuffer();
+    if (r.status === 200) buf = buf.slice(a, z + 1);          // server ignored Range
+    if (buf.byteLength !== z - a + 1) throw new Error(`expected ${z - a + 1} bytes, got ${buf.byteLength}`);
+    return buf;
+  } finally { clearTimeout(timer); }
+}
+
+const SITE = {
+  key: "site", name: location.hostname.endsWith("github.io") ? "GitHub Pages" : "this computer",
+  layout: null, downUntil: 0, fails: 0,
+  init: () => fetch(PC_DIR + "parts.json").then(r => {
+    if (!r.ok) throw new Error(`parts.json HTTP ${r.status}`); return r.json(); }).then(j => { SITE.layout = j; }),
+  url: async f => PC_DIR + f,
+};
+const HF = {
+  key: "hf", name: "Hugging Face", downUntil: 0, fails: 0,
+  layout: { octree:    { chunk: Number.MAX_SAFE_INTEGER, files: ["octree.bin.png"] },
+            hierarchy: { chunk: Number.MAX_SAFE_INTEGER, files: ["hierarchy.bin.png"] } },
+  links: new Map(),
+  init: async () => {},
+  async url(f){
+    const L = this.links.get(f);
+    if (L && (L.pending || Date.now() < L.renewAt)) return L.pending || L.url;
+    const pending = (async () => {
+      PCSTAT.resolves++;
+      const r = await fetch(HF_DIR + f, { headers: { Range: "bytes=0-0" } });
+      if (r.status !== 206 && r.status !== 200)
+        throw Object.assign(new Error(`link HTTP ${r.status}`), { status: r.status, rl: r.headers.get("RateLimit") });
+      await r.arrayBuffer();
+      const exp = /[?&]Expires=(\d+)/.exec(r.url);
+      // Clamp the link's life to 1-55 min so a wrong clock on the visitor's
+      // machine can neither keep a dead link nor re-ask on every piece.
+      const life = exp ? Math.min(3300e3, Math.max(60e3, exp[1] * 1000 - Date.now() - 300e3)) : 1800e3;
+      this.links.set(f, { url: r.url, renewAt: Date.now() + life, born: Date.now() });
+      return r.url;
+    })();
+    this.links.set(f, { pending });
+    try { return await pending; } catch (e) { this.links.delete(f); throw e; }
+  },
+  forget(f){   // -> true if the link was old enough that expiry explains the refusal
+    const L = this.links.get(f); this.links.delete(f);
+    return !L || !L.born || Date.now() - L.born > 60e3;
+  },
+};
+const SOURCES = PIN === "hf" ? [HF] : PIN === "site" ? [SITE] : [SITE, HF];
+
+function showServing(){
+  const used = SOURCES.filter(s => PCSTAT[s.key] > 0).map(s => s.name);
+  const resting = SOURCES.filter(s => performance.now() < s.downUntil).map(s => s.name);
+  const t = (used.join(" + ") || "…") + (resting.length ? ` (${resting.join(", ")} resting)` : "");
+  const e = el("cdata"); if (e && e.textContent !== t) e.textContent = t;
+}
+function rest(s, ms, e){
+  s.downUntil = performance.now() + ms; s.fails = 0;
+  PCSTAT.rested.push(`${s.key}: ${e ? e.message : "?"}`.slice(0, 80));
+  console.warn(`[data] ${s.name}: ${e ? e.message : "failed"}; resting ${Math.round(ms / 1000)} s`);
+  showServing(); setTimeout(showServing, ms + 50);
+}
+async function ensureLayout(s){
+  if (s.layout) return true;
+  try { await (s.initP ||= s.init().finally(() => { s.initP = null; })); return !!s.layout; }
+  catch (e) { rest(s, 30000, e); return false; }
+}
+async function readFrom(s, kind, a, z){
+  const L = s.layout[kind], pieces = [];
+  for (let i = Math.floor(a / L.chunk); i < L.files.length && i * L.chunk <= z; i++){
+    const base = i * L.chunk;
+    pieces.push({ f: L.files[i], a: Math.max(a, base) - base, z: Math.min(z, base + L.chunk - 1) - base });
+  }
+  const bufs = await Promise.all(pieces.map(async p => {
+    const url = await s.url(p.f);
+    try { return await readRange(url, p.a, p.z); }
+    catch (e) { if (s.forget && [401, 403, 410].includes(e.status)) e.expired = s.forget(p.f); throw e; }
+  }));
+  if (bufs.length === 1) return bufs[0];
+  const out = new Uint8Array(z - a + 1); let o = 0;
+  for (const b of bufs){ out.set(new Uint8Array(b), o); o += b.byteLength; }
+  if (o !== out.length) throw new Error("stitched length mismatch");
+  return out.buffer;
+}
+window.potreeFetchRange = async (url, first, last) => {
+  const kind = /hierarchy\.bin/.test(url) ? "hierarchy" : "octree";
+  const a = Number(first), z = Number(last);
+  for (let attempt = 0; attempt < 12; attempt++){
+    const now = performance.now();
+    const s = SOURCES.find(s => now >= s.downUntil);
+    if (!s){   // every source is resting: wait for the first to come back
+      await sleep(Math.min(30000, Math.max(500, Math.min(...SOURCES.map(s => s.downUntil)) - now)));
+      continue;
+    }
+    if (!(await ensureLayout(s))) continue;
+    try {
+      const buf = await readFrom(s, kind, a, z);
+      s.fails = 0; if (PCSTAT[s.key]++ === 0) showServing();
+      return buf;
+    } catch (e) {
+      PCSTAT.retries++;
+      if (e.status === 429){ const t = /t=(\d+)/.exec(e.rl || ""); rest(s, t ? (+t[1] + 2) * 1000 : 60000, e); }
+      else if (e.expired) { /* CDN link aged out: renewed on the next try, not a failure */ }
+      else if (++s.fails >= 3) rest(s, 20000, e);
+      else await sleep(400 * s.fails);
+    }
+  }
+  throw new Error(`no source delivered ${kind} ${a}-${z}`);   // Potree retries the node later
+};
+// metadata.json: first source that answers
+async function pickMetadata(){
+  for (const s of SOURCES){
+    const url = (s === SITE ? PC_DIR : HF_DIR) + "metadata.json";
+    for (let i = 0; i < 2; i++){
+      try { const r = await fetch(url); if (r.ok){ await r.json(); return url; } } catch (e) {}
+      await sleep(800);
+    }
+    console.warn(`[data] ${s.name}: metadata.json unavailable`);
+  }
+  return PC_DIR + "metadata.json";
+}
 const viewer = new Potree.Viewer(el("potree_render_area"));
 viewer.setEDLEnabled(true);
 viewer.setEDLRadius(1.0);
@@ -126,7 +263,7 @@ function overview(){
 
 viewer.setPointBudget(+el("pb").value * 1e6);   // keep in step with the slider
 let PC = null;
-Potree.loadPointCloud(CLOUD_BASE, "hudson", e => {
+pickMetadata().then(META => Potree.loadPointCloud(META, "hudson", e => {
   PC = e.pointcloud;
   const m = PC.material;
   const attrs = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
@@ -139,10 +276,10 @@ Potree.loadPointCloud(CLOUD_BASE, "hudson", e => {
   m.size  = +el("ps").value;
   m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
   viewer.scene.addPointCloud(PC);
-  stats(PC, CLOUD_BASE);
+  stats(PC, META);
   goto(0);                      // start inside the data, not at the cube centre
   el("load").remove();
-});
+}));
 
 function stats(pc, url){
   // Read the real numbers from metadata.json. pcoGeometry.numPoints is
@@ -164,50 +301,25 @@ function stats(pc, url){
   }).catch(e => console.warn("metadata read failed", e));
 }
 
-function dropCloud(pc){
-  // Potree renders and streams from viewer.scene.pointclouds. Removing the
-  // object from scenePointCloud alone leaves it in that array, so the old
-  // cloud keeps loading nodes and keeps drawing on top of the new one.
-  const arr = viewer.scene.pointclouds;
-  const i = arr.indexOf(pc);
-  if (i >= 0) arr.splice(i, 1);
-  viewer.scene.scenePointCloud.remove(pc);
-  if (pc.pcoGeometry && pc.pcoGeometry.root) pc.pcoGeometry.root.dispose && pc.pcoGeometry.root.dispose();
-  pc.visible = false;
+// In rail mode the rail sets the camera every frame, so moving the camera
+// directly did nothing. Jump along the path instead: south is the start of
+// the long straight (84 m, after the U-turn); the others go to the path point
+// nearest their landmark.
+function nearestRailS(xy){
+  let best = 0, bd = Infinity;
+  RAIL.pos.forEach((q, k) => { const d = (q[0]-xy[0])**2 + (q[1]-xy[1])**2; if (d < bd){ bd = d; best = k; } });
+  return best * RAIL.step;
 }
-
-let whichCloud = 0;
-const CLOUDS = [["clean3 (best+votes)", CLOUD_BASE]];
-el("cloud").onclick = () => {
-  whichCloud = (whichCloud + 1) % CLOUDS.length;
-  const [name, url] = CLOUDS[whichCloud];
-  el("cloud").textContent = "cloud: " + name;
-  if (PC) dropCloud(PC);
-  Potree.loadPointCloud(url, name, e => {
-    PC = e.pointcloud;
-    const m = PC.material;
-    const at = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
-                 && PC.pcoGeometry.pointAttributes.attributes) || []).map(a => a.name);
-    if (at.includes("rgba") || at.includes("rgb")) {
-      m.activeAttributeName = at.includes("rgba") ? "rgba" : "rgb";
-    } else {
-      // intensity map: no RGB, so shade reflectivity with a rainbow ramp,
-      // which is what the mobile-mapping scans you have seen are showing.
-      m.activeAttributeName = "intensity";
-      m.gradient = Potree.Gradients.RAINBOW;
-      m.intensityRange = [0, 65535];
-    }
-    m.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
-    m.size = +el("ps").value;
-    m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
-    viewer.scene.addPointCloud(PC);
-    stats(PC, url);
-  });
+document.querySelectorAll("[data-wp]").forEach(b => b.onclick = () => {
+  const i = +b.dataset.wp;
+  if (railOn && RAIL){
+    railS = i === 0 ? 84 : nearestRailS(WP[i].p); railYaw = 0; railPitch = 0;
+  } else goto(i);
+});
+el("over").onclick = () => {
+  if (railOn){ navMode = NAVS.findIndex(n => n[0] === "orbit"); applyNav(); }   // the overview is a bird's-eye view
+  overview();
 };
-
-document.querySelectorAll("[data-wp]").forEach(b =>
-  b.onclick = () => goto(+b.dataset.wp));
-el("over").onclick = overview;
 
 
 // ---------------------------------------------------------------- rail mode
