@@ -1,76 +1,59 @@
-# Hudson River Park Esplanade — full LiDAR map
+# Hudson River Park Esplanade — true-colour map
 
-Interactive point cloud of the Pier 40 to Pier 25 corridor, surveyed by ASAS Labs.
-Open `index.html`.
+**Live: https://nishant-zfyii.github.io/Hudson-River-Map/**
 
-**102,686,809 points — the complete survey map, nothing decimated.**
+A walkable 3D point cloud of 1.1 km of the Hudson River Park esplanade, surveyed by
+ASAS Labs: **72.7 million LiDAR points, each coloured from the camera image that saw
+it**, with pedestrians, bikes, dogs, boats and cars removed.
 
-Potree streams an octree with level of detail, so only what is on screen is
-fetched; the whole map opens in seconds and stays smooth while you orbit.
+## Controls
 
-The map is split into ten corridor segments under `pointclouds/`, each its own
-octree, because a single `octree.bin` for the whole map is 645 MB and GitHub
-rejects any file over 100 MB. The largest file here is 68 MB. Potree renders any
-number of point clouds in one scene, so the split is invisible once loaded, and
-each segment streams independently. `manifest.json` lists them.
+The default mode is **rail**: you move along the exact route the survey vehicle drove,
+starting just after its U-turn where the long straight begins.
 
-Controls: preset views for the whole corridor and each pier; colour by surface
-reflectivity, height, or raw reflectivity; a detail slider driving the point
-budget; eye-dome shading; and Potree's own measurement tools.
+| key | action |
+|---|---|
+| `W` `S` / `↑` `↓` | move along the path |
+| `A` `D` / `←` `→` | turn |
+| `Ctrl` + `←` `→` | pivot in place |
+| `PgUp` `PgDn` | rise and drop |
+| drag | look around |
 
-Requires a host that serves HTTP range requests. GitHub Pages does. Python's
-stock `http.server` does not — use `python -m RangeHTTPServer` locally.
+The `nav` button cycles **rail → walk → orbit → earth**. The `south · mid · north`
+buttons jump along the route, and `overview` shows the whole corridor. Point size,
+point budget, EDL shading, adaptive sizing and point shape are on the panel.
 
-## Vendored Potree patches (reapply if Potree is re-vendored)
+## How it is hosted
 
-1. **`build/potree/potree.js` — removed `'content-type': 'multipart/byteranges'`**
-   from both `fetch()` calls in `OctreeLoader` (hierarchy and octree range
-   requests). GitHub Pages returns **400** to any request carrying that header,
-   which made every `hierarchy.bin` load fail with
-   `RangeError: Invalid array length`. The header is meaningless on a GET.
+The point cloud is a Potree 2.0 octree of 454 MB. GitHub caps a single file at 100 MB,
+so the octree lives in a Hugging Face dataset,
+[`NishantPushparaju/hudson-esplanade-pointcloud`](https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud),
+and streams from there. Hugging Face allows the cross-origin byte-range reads Potree
+uses. This repository holds only the viewer (about 54 MB). When the page is opened
+from disk instead of `github.io`, it loads `pointclouds/run2_clean3/` locally;
+`?remote` forces the Hugging Face copy.
 
-2. **`libs/Cesium/` deleted.** It contains a Mapbox secret token that GitHub
-   push protection (GH013) rejects. Potree does not use it.
+## Run it locally
 
-3. **Cache-bust by FILENAME, never by `?query=`.** Potree derives
-   `scriptPath = new URL(document.currentScript.src + '/..')`. A query string
-   makes everything after `?` part of the query, so worker and resource URLs
-   become `potree.js?v=.../../workers/...` — the browser then loads `potree.js`
-   itself as the web worker and it dies on `ReferenceError: document is not
-   defined`. Renaming to `potree.<hash>.js` keeps the directory, and so
-   `scriptPath`, intact.
+Potree streams with HTTP Range requests, and Python's built-in `http.server` ignores
+them (the page then fails with `offset is outside the bounds of the DataView`). Use a
+range-capable server.
 
-4. **`basemap.jpg` must be ≤ 4096 px** on its long edge or the GPU silently
-   downsamples it (`THREE.WebGLRenderer: Texture has been resized`).
+## If it is slow or blank
 
-## Update — why the viewer broke after publishing (Sept 2026)
+The page needs hardware-accelerated WebGL. If `chrome://gpu` shows `llvmpipe` or
+"Software only", the browser is rendering on the CPU. On Linux machines whose display
+runs on an unsupported integrated GPU, launch Chrome with
+`--use-angle=vulkan --enable-features=Vulkan --ignore-gpu-blocklist`.
 
-The map rendered locally but showed nothing on GitHub Pages, with
-`RangeError: Invalid array length` in `OctreeLoader.parseHierarchy`.
+## Related
 
-**This was not caused by a vendor patch.** Both causes are long-standing
-behaviours that only collide when Potree 2.0 octrees are hosted on GitHub
-Pages. The Potree checkout is 1.8.0 (HEAD 5636cd4, 2026-01-08) and the
-offending line is original upstream source, not a recent change. Nothing in
-the Autoware/mapping pipeline was involved — the point cloud was always
-correct; only its delivery over HTTP was broken.
+- **Gaussian-splat walkthrough** of the same route, photographic rather than points:
+  https://huggingface.co/spaces/NishantPushparaju/hudson-esplanade
+- **Pipeline code, project record and paper:** branch
+  [`gaussian-splat-pipeline`](https://github.com/Nishant-ZFYII/Hudson-River-Map/tree/gaussian-splat-pipeline)
 
-**Cause 1 — a bad request header.** `OctreeLoader` sends
-`content-type: multipart/byteranges` on its range requests. The header is
-meaningless on a GET (content-type describes a request body; a GET has none)
-and GitHub Pages returns **400** to any request carrying it. Fixed by removing
-it from both `fetch()` calls.
+## History
 
-**Cause 2 — GitHub Pages gzips the octree and breaks byte ranges.** Pages
-compresses `application/octet-stream` and applies `Range` to the *compressed*
-entity, so Potree's byte offsets index into a gzip stream. Measured on this
-repo: a request for bytes 0–3321 of `hierarchy.bin` returned **7,372 bytes**
-instead of 3,322, and since `parseHierarchy` computes `new Array(len / 22)`,
-`7372 % 22 = 2` produced a fractional length and threw. Pages does **not**
-compress `image/*`, so the payloads are now served as `hierarchy.bin.png` and
-`octree.bin.png` — contents byte-for-byte unchanged, the extension exists only
-to opt out of compression — with the two URLs in `potree.js` updated to match.
-
-This is invisible to `curl` unless you pass `--compressed`; a plain `curl -r`
-returns a correct `206`, which is why a preflight check looks clean and only a
-real browser fails.
+Until December 2026 this site served the full 102.7 M-point survey map in ten corridor
+segments, coloured by height. That version is in the git history at commit `a945e77`.

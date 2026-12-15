@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hudson Esplanade — True Colour</title>
 <link rel="stylesheet" href="build/potree/potree.css">
@@ -87,6 +88,13 @@
 // every script on the page and Potree's viewer.js then hits it in the TDZ.
 const el = id => document.getElementById(id);
 
+// Where the octree lives. On GitHub Pages it cannot be in the repo -- the
+// octree is 454 MB and GitHub caps a file at 100 MB -- so it streams from a
+// Hugging Face dataset (CORS and byte ranges both verified). From disk, the
+// local copy. ?remote forces the Hugging Face copy for testing before a push.
+const CLOUD_BASE = (location.hostname.endsWith("github.io") || new URLSearchParams(location.search).has("remote"))
+  ? "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/metadata.json"
+  : "pointclouds/run2_clean3/metadata.json";
 const viewer = new Potree.Viewer(el("potree_render_area"));
 viewer.setEDLEnabled(true);
 viewer.setEDLRadius(1.0);
@@ -118,7 +126,7 @@ function overview(){
 
 viewer.setPointBudget(+el("pb").value * 1e6);   // keep in step with the slider
 let PC = null;
-Potree.loadPointCloud("pointclouds/run2_clean3/metadata.json", "hudson", e => {
+Potree.loadPointCloud(CLOUD_BASE, "hudson", e => {
   PC = e.pointcloud;
   const m = PC.material;
   const attrs = ((PC.pcoGeometry && PC.pcoGeometry.pointAttributes
@@ -131,7 +139,7 @@ Potree.loadPointCloud("pointclouds/run2_clean3/metadata.json", "hudson", e => {
   m.size  = +el("ps").value;
   m.shape = Potree.PointShape.PARABOLOID;   // domes read as surfaces; squares read as tiles
   viewer.scene.addPointCloud(PC);
-  stats(PC, "pointclouds/run2_clean3/metadata.json");
+  stats(PC, CLOUD_BASE);
   goto(0);                      // start inside the data, not at the cube centre
   el("load").remove();
 });
@@ -141,7 +149,7 @@ function stats(pc, url){
   // undefined for octree-2.0 clouds, and its boundingBox is the padded CUBE
   // (1093 m a side), not the data -- which is why this panel said
   // "? points / 1093 x 1093 m".
-  el("csrc").textContent = url.split("/")[1];
+  el("csrc").textContent = url.split("/").slice(-2)[0];   // folder holding metadata.json, local or remote
   fetch(url).then(r => r.json()).then(m => {
     el("npts").textContent = (m.points / 1e6).toFixed(1) + " M";
     // metadata has no tightBoundingBox; the real extent lives on the
@@ -169,9 +177,6 @@ function dropCloud(pc){
 }
 
 let whichCloud = 0;
-const CLOUD_BASE = location.hostname.endsWith("github.io")
-  ? "https://huggingface.co/datasets/NishantPushparaju/hudson-esplanade-pointcloud/resolve/main/run2_clean3/metadata.json"
-  : "pointclouds/run2_clean3/metadata.json";   // local copy when served from disk
 const CLOUDS = [["clean3 (best+votes)", CLOUD_BASE]];
 el("cloud").onclick = () => {
   whichCloud = (whichCloud + 1) % CLOUDS.length;
@@ -212,7 +217,7 @@ el("over").onclick = overview;
 // default is a RAIL -- the camera rides the trajectory the vehicle actually
 // drove, resampled to one point per metre from splat2/cameras.json, the same
 // track splat_fly.py follows when it renders the video.
-let RAIL = null, railS = 0, railYaw = 0, railPitch = 0, railEye = 0, railOn = false;
+let RAIL = null, railS = 84 /* after the U-turn, where the long straight begins */, railYaw = 0, railPitch = 0, railEye = 0, railOn = false;
 const RAILSPD = 14;     // metres/sec held
 const TURNSPD = 1.5;    // radians/sec held
 const keysDown = Object.create(null);
